@@ -1,5 +1,6 @@
 import { BlinkstickAny } from '../core/blinkstick';
-import { RgbTuple } from '../types';
+import { ColorInput, RgbTuple } from '../types';
+import { colorInputToRgbTuple } from '../utils/colors/color-input-to-rgb-tuple';
 
 /**
  * Class to control a single LED on a Blinkstick device.
@@ -20,7 +21,20 @@ export class Led {
     this.index = index;
   }
 
-  setColor(red: number, green: number, blue: number) {
+  /**
+   * Sets the color of this LED.
+   * @example
+   *     led.setColor(255, 0, 0);
+   *     led.setColor('blue');
+   *     led.setColor([0, 0, 255]);
+   */
+  setColor(red: number, green: number, blue: number): Promise<void>;
+  setColor(color: ColorInput): Promise<void>;
+  setColor(...args: [red: number, green: number, blue: number] | [color: ColorInput]) {
+    const [red, green, blue] =
+      typeof args[0] === 'number'
+        ? (args as [number, number, number])
+        : colorInputToRgbTuple(args[0]);
     return this.blinkstick.setColor(red, green, blue, { index: this.index });
   }
 

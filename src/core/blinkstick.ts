@@ -94,7 +94,9 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
   public abstract readonly isSync: boolean;
   protected abortController: AbortController = new AbortController();
   /**
-   * Changes the default retry count for sending feature reports.
+   * Default number of attempts (not retries after the first one) made when sending or reading feature reports.
+   * `1` means a single attempt without retrying. Must be a positive integer; other values make I/O methods
+   * relying on the default reject with a `RangeError` before touching the device.
    */
   public defaultRetryCount = 5;
   /**
@@ -187,9 +189,7 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
 
   public set inverse(value: boolean) {
     this._inverse = value;
-    if (this._inverse) {
-      this.interpretParameters = interpretParametersInversed;
-    }
+    this.interpretParameters = value ? interpretParametersInversed : interpretParameters;
   }
 
   /**
@@ -288,11 +288,11 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
    *
    */
   async setColor(...options: ColorOptions<SetColorOptions>): Promise<void> {
-    const { interpretParameters } = this;
-    const params = interpretParameters(...options);
+    // The only place where a logical color is converted to device color (inversion included).
+    const params = this.interpretParameters(...options);
     if (this.requiresSoftwareColorPatch) {
       // eslint-disable-next-line prefer-const
-      let [cr, cg, cb] = await this.getColor();
+      let [cr, cg, cb] = await this.getColor(params.options.index ?? 0);
 
       if (params.r == cg && params.g == cr && params.b == cb) {
         // TODO: figure out why original code never changed cb here.
@@ -301,15 +301,11 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
         } else if (cg > 0) {
           cg = cg - 1;
         }
-        await this.sendColor(interpretParameters(cr, cg, cb));
-        await this.sendColor(interpretParameters(params.r, params.g, params.b));
-      } else {
-        await this.sendColor(interpretParameters(params.r, params.g, params.b));
+        // Both values are already in device color space, so they're sent as-is.
+        await this.sendColor({ r: cr, g: cg, b: cb, options: params.options });
       }
-      return;
-    } else {
-      await this.sendColor(params);
     }
+    await this.sendColor(params);
   }
 
   protected async sendColor(params: NormalizedColorOptions): Promise<void> {
@@ -319,7 +315,7 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
       b,
       options: { channel = 0, index = 0 },
     } = params;
-    if (params.options.channel === 0 && params.options.index === 0) {
+    if (channel === 0 && index === 0) {
       return await this.setFeatureReport(Buffer.from([FeatureReportId.SetFirst, r, g, b]));
     } else {
       return await this.setFeatureReport(
@@ -617,7 +613,7 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
    * @deprecated Use Animation API instead
    */
   async blink(...options: ColorOptions) {
-    const { interpretParameters } = this;
+    // Logical color; `setColor` applies inversion.
     const params = interpretParameters(...options);
     const abortSignal = AbortSignal.any(
       [this.abortController.signal, params.options.signal].filter(isDefined),
@@ -638,7 +634,7 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
    *
    * @param reportId Report ID to receive
    * @param data Data to send to the device
-   * @param maxRetries Maximum number of retries
+   * @param maxRetries Maximum number of attempts, defaults to `defaultRetryCount`
    */
   async setFeatureReportAndRead(
     reportId: number,
@@ -655,9 +651,9 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
   /**
    * Set a feature report to the device.
    * @param data - First byte is report ID, the rest is data
-   * @param maxRetries
+   * @param maxRetries Maximum number of attempts, defaults to `defaultRetryCount`
    */
-  async setFeatureReport(data: Buffer, maxRetries: number = 5) {
+  async setFeatureReport(data: Buffer, maxRetries: number = this.defaultRetryCount) {
     await retryNTimes(maxRetries, () => this.sendFeatureReport(data), {
       reportId: data[0],
       dataLength: data.length,
@@ -756,7 +752,7 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
    * - channel=0: Channel is represented as 0=R, 1=G, 2=B
    * - index=0: The index of the LED
    * - duration=1000: How long should the morph animation last in milliseconds
-   * - steps=50: How many steps for color changes
+   * - steps: How many color writes to make; the last one is always the exact target color. Defaults to one step per ~33ms (at least one)
    * @deprecated Use animation API instead
    */
   async morph(...args: ColorOptions<MorphOptions>) {
@@ -765,24 +761,29 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
     const duration = params.options.duration ?? 1000;
     let steps = params.options.steps;
     if (steps === undefined || steps <= 0 || duration / steps < 17) {
-      steps = (duration / 33) | 0; // 33ms is approximately 30 FPS
+      // 33ms is approximately 30 FPS. Durations shorter than that still get a single step to the target.
+      steps = Math.max(1, (duration / 33) | 0);
     }
     const stepDuration = Math.round(duration / steps);
 
-    const [cr, cg, cb] = await this.getColor(params.options.index ?? 0);
+    const deviceColor = await this.getColor(params.options.index ?? 0);
+    // Device reports raw (possibly inverted) color, while `setColor` expects a logical one.
+    const [cr, cg, cb] = this.inverse ? deviceColor.map((v) => 255 - v) : deviceColor;
 
     const signal = AbortSignal.any(
       [this.abortController.signal, params.options.signal].filter(isDefined),
     );
 
-    for (let count = 0; count < steps; count++) {
-      const nextRed = clampRgb(cr + ((params.r - cr) / steps) * count);
-      const nextGreen = clampRgb(cg + ((params.g - cg) / steps) * count);
-      const nextBlue = clampRgb(cb + ((params.b - cb) / steps) * count);
-      const t0 = performance.now();
+    // Steps are 1..steps, so the last write is exactly the target color.
+    // Each step ends at an absolute deadline, so timer rounding doesn't accumulate over the animation.
+    const start = performance.now();
+    for (let count = 1; count <= steps; count++) {
+      signal.throwIfAborted();
+      const nextRed = clampRgb(cr + ((params.r - cr) * count) / steps);
+      const nextGreen = clampRgb(cg + ((params.g - cg) * count) / steps);
+      const nextBlue = clampRgb(cb + ((params.b - cb) * count) / steps);
       await this.setColor(nextRed, nextGreen, nextBlue, params.options);
-      const elapsedTime = performance.now() - t0;
-      const sleepTime = stepDuration - elapsedTime;
+      const sleepTime = Math.ceil(start + stepDuration * count - performance.now());
       if (sleepTime > 0) {
         await setTimeout(sleepTime, null, { signal });
       } else if (this.isSync) {
@@ -810,7 +811,7 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
    * - channel=0: Channel is represented as 0=R, 1=G, 2=B
    * - index=0: The index of the LED
    * - duration=1000: How long should the pulse animation last in milliseconds (this time is actually doubled, keeping it in-line with legacy behavior)
-   * - steps=50: How many steps for color changes
+   * - steps: How many color writes to make; the last one is always the exact target color. Defaults to one step per ~33ms (at least one)
    * @deprecated Use animation API instead
    */
   async pulse(...options: ColorOptions<MorphOptions>) {
@@ -825,14 +826,17 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
    *
    * @param {Number} reportId Report ID to receive
    * @param {Number} length Expected length of the report
-   * @param {Number} maxRetries Maximum number of retries
+   * @param {Number} maxRetries Maximum number of attempts, defaults to `defaultRetryCount`
    */
   async getFeatureReport(
     reportId: number,
     length: number,
     maxRetries: number = this.defaultRetryCount,
   ): Promise<Buffer> {
-    return retryNTimes(maxRetries, async () => this.getFeatureReportRaw(reportId, length));
+    return retryNTimes(maxRetries, async () => this.getFeatureReportRaw(reportId, length), {
+      reportId,
+      reportLength: length,
+    });
   }
 
   /**
