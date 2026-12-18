@@ -1,5 +1,4 @@
 import type { BlinkStick } from './blinkstick';
-import { ConditionalPick, JsonPrimitive } from 'type-fest';
 
 /**
  * Utility type that constrains T - useful for development not to accidentally use key that is not in T.
@@ -7,9 +6,14 @@ import { ConditionalPick, JsonPrimitive } from 'type-fest';
 export type Constraint<T, U extends T> = U;
 
 /**
+ * Keys of T whose values are assignable to V.
+ */
+type KeysMatching<T, V> = { [K in keyof T]-?: T[K] extends V ? K : never }[keyof T];
+
+/**
  * @internal
  */
-export type Properties = keyof ConditionalPick<BlinkStick, JsonPrimitive>;
+export type Properties = KeysMatching<BlinkStick, string | number | boolean | null>;
 
 export type SchedulableOperations = Constraint<
   keyof BlinkStick,

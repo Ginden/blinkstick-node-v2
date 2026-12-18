@@ -186,6 +186,14 @@ Install using npm:
 npm install @ginden/blinkstick-v2
 ```
 
+The libusb backend (`usb` package) is an optional dependency. If you only use the default `node-hid` backend, you can skip it:
+
+```shell
+npm install @ginden/blinkstick-v2 --omit=optional
+```
+
+Type declarations are self-contained: TypeScript consumers need only `@types/node`, with or without the `usb` package installed.
+
 ## Getting started
 
 ### Async (recommended)
