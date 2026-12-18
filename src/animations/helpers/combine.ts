@@ -23,6 +23,15 @@ export function combineSync<T extends Frame>(...animations: Iterable<T>[]): Iter
  */
 export function combine(...animations: FrameIterable[]): AsyncIterable<Frame> {
   assert(animations.length > 0, 'At least one animation is required');
+  // Validate eagerly, so invalid input fails at setup instead of in the middle of playback
+  for (const animation of animations) {
+    assert(
+      animation != null &&
+        (typeof (animation as AsyncIterable<Frame>)[Symbol.asyncIterator] === 'function' ||
+          typeof (animation as Iterable<Frame>)[Symbol.iterator] === 'function'),
+      'Each animation must be an iterable or async iterable of frames',
+    );
+  }
   return {
     [Symbol.asyncIterator]: async function* () {
       for await (const animation of animations) {

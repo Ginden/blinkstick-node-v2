@@ -162,17 +162,24 @@ _BlinkStick Flex_ and _BlinkStick Pro_ come with a variable number of LEDs.
 
 Library by default assumes that you have maximal number of LEDs available.
 
-If not, you can set the number of LEDs using `ledCount` property on `BlinkStick` instance:
+If not, you can set the number of LEDs using `ledCount` property on `BlinkStick` instance (this only changes the
+library's view of the device):
 
 ```ts
 blinkstick.ledCount = 42;
 ```
 
-or write it permanently to the device using `setLedCount` method:
+or write it permanently to the device using `setLedCountAtDevice` method (integer in range 1..255; local `ledCount` is
+updated only if the write succeeds), or read it from the device with `loadLedCountFromDevice()`:
 
 ```ts
-await blinkstick.setLedCount(42);
+await blinkstick.setLedCountAtDevice(42);
+await blinkstick.loadLedCountFromDevice();
 ```
+
+The value must be a non-negative integer (`0` means "unknown"). Changing it stops a running animation; an
+`AnimationRunner` (`blinkstick.animation`) or `LedGroup` (`blinkstick.leds()`) obtained earlier stays valid and uses the
+new LED count on its next write.
 
 ## Requirements
 
