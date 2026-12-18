@@ -177,9 +177,7 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
 
   public set inverse(value: boolean) {
     this._inverse = value;
-    if (this._inverse) {
-      this.interpretParameters = interpretParametersInversed;
-    }
+    this.interpretParameters = value ? interpretParametersInversed : interpretParameters;
   }
 
   /**
@@ -278,8 +276,8 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
    *
    */
   async setColor(...options: ColorOptions<SetColorOptions>): Promise<void> {
-    const { interpretParameters } = this;
-    const params = interpretParameters(...options);
+    // The only place where a logical color is converted to device color (inversion included).
+    const params = this.interpretParameters(...options);
     if (this.requiresSoftwareColorPatch) {
       // eslint-disable-next-line prefer-const
       let [cr, cg, cb] = await this.getColor(params.options.index ?? 0);
@@ -291,15 +289,11 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
         } else if (cg > 0) {
           cg = cg - 1;
         }
-        await this.sendColor(interpretParameters(cr, cg, cb, params.options));
-        await this.sendColor(interpretParameters(params.r, params.g, params.b, params.options));
-      } else {
-        await this.sendColor(interpretParameters(params.r, params.g, params.b, params.options));
+        // Both values are already in device color space, so they're sent as-is.
+        await this.sendColor({ r: cr, g: cg, b: cb, options: params.options });
       }
-      return;
-    } else {
-      await this.sendColor(params);
     }
+    await this.sendColor(params);
   }
 
   protected async sendColor(params: NormalizedColorOptions): Promise<void> {
@@ -583,7 +577,7 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
    * @deprecated Use Animation API instead
    */
   async blink(...options: ColorOptions) {
-    const { interpretParameters } = this;
+    // Logical color; `setColor` applies inversion.
     const params = interpretParameters(...options);
     const abortSignal = AbortSignal.any(
       [this.abortController.signal, params.options.signal].filter(isDefined),
@@ -735,7 +729,9 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
     }
     const stepDuration = Math.round(duration / steps);
 
-    const [cr, cg, cb] = await this.getColor(params.options.index ?? 0);
+    const deviceColor = await this.getColor(params.options.index ?? 0);
+    // Device reports raw (possibly inverted) color, while `setColor` expects a logical one.
+    const [cr, cg, cb] = this.inverse ? deviceColor.map((v) => 255 - v) : deviceColor;
 
     const signal = AbortSignal.any(
       [this.abortController.signal, params.options.signal].filter(isDefined),
