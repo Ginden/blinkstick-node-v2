@@ -14,9 +14,18 @@ Running this library unchanged on web browser won't work, as `node-hid` is not a
 
 `.schedule()` is a convenience method that allows you to perform initialization of sync API device without dealing with asynchronous code at the top level.
 
-These methods will be executed in the order they are called before the next color set or other operation is performed.
+These methods will be executed in the order they are called before the next color read or write (`setColor`,
+`getColor`, `setColors`, `getColors` and everything built on top of them, such as LED groups and animations).
 
-Only a limited set of methods is exposed in a type system to avoid infinite loops and other issues.
+- Scheduled operations run one at a time, each exactly once, even if several color calls start concurrently: all of
+  them wait for the same initialization and issue their I/O only after every queued operation has finished.
+- Operations scheduled from inside an operation run as part of the same initialization.
+- If an operation throws or rejects, every color call waiting for the initialization rejects with that error, without
+  sending anything to the device. The failed operation is discarded (not retried); operations queued after it stay
+  queued and run before the next color call.
+
+Only a limited set of methods is exposed in a type system to avoid infinite loops and other issues. Color I/O issued
+from inside a scheduled operation does not wait for the initialization it is part of.
 
 Example:
 
