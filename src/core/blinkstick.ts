@@ -35,6 +35,18 @@ import { DeviceIdManager } from './id-manager';
 
 const customInspectSymbol = Symbol.for('nodejs.util.inspect.custom');
 
+/**
+ * hidraw refuses feature reports longer than this (report ID included).
+ * The 16-pixel report (50 bytes) fits, the 32-pixel one (98 bytes) does not.
+ */
+const LINUX_MAX_FEATURE_REPORT_LENGTH = 64;
+
+/**
+ * Highest pixel index whose single-pixel writes are observed to work on BlinkStick Flex on Linux.
+ * Failures above it are tolerated by the Linux fallback (see notes-on-hardware.md).
+ */
+const LINUX_FLEX_LAST_RELIABLE_PIXEL_INDEX = 22;
+
 function wrapWithDebug<T extends UsbTransport>(
   device: T,
   cb: (type: string, ...args: unknown[]) => void,
@@ -419,21 +431,37 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
         return [0, 0, 0];
       }
     } else {
-      const colors = await this.getColors(index);
+      // A report covering zero-based `index` must hold `index + 1` pixels.
+      const colors = await this.getColors(index + 1);
       return [colors[index * 3 + 1], colors[index * 3], colors[index * 3 + 2]];
     }
   }
 
   /**
    * Get the current color frame on BlinkStick Pro
+   *
+   * The device is read with the smallest bulk report (8, 16, 32 or 64 pixels) covering `count` pixels,
+   * and the GRB payload of the whole report is returned (the two header bytes, report ID and channel,
+   * are stripped). Smaller requests within a tier therefore also return the padding pixels of the
+   * tier, as reported by the device: `getColors(5)` returns 24 bytes.
+   * If the device replies with fewer than `count` pixels, the method throws instead of returning
+   * incomplete data.
    * @example
    *  .getColors(8);
-   * @return {Array} Callback returns an array of LED data in the following format: [g0, r0, b0, g1, r1, b1...]
+   * @return LED data in the following format: [g0, r0, b0, g1, r1, b1...]
    * * */
   async getColors(count: number): Promise<Buffer> {
     const { reportId, maxLeds } = determineReportId(count * 3);
-    const report = await this.getFeatureReport(reportId, maxLeds * 3 + 2);
-    return report.subarray(2, report.length - 1);
+    const headerLength = 2;
+    const payloadLength = maxLeds * 3;
+    const report = await this.getFeatureReport(reportId, headerLength + payloadLength);
+    const payload = report.subarray(headerLength, headerLength + payloadLength);
+    if (payload.length < count * 3) {
+      throw new Error(
+        `Device returned ${payload.length} color bytes for report ${reportId}, expected at least ${count * 3}`,
+      );
+    }
+    return payload;
   }
 
   /**
@@ -442,16 +470,18 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
    * Note - this method seemingly has DIFFERENT behavior on different devices.
    * @param channel Channel is represented as 0=R, 1=G, 2=B
    * @param data LED data in the following format: [g0, r0, b0, g1, r1, b1...]
+   * @throws RangeError if data holds more than 64 LEDs (the per-channel capacity of bulk reports);
+   * nothing is sent in that case.
    */
   async setColors(channel: Channel, data: number[] | Uint8Array | Buffer) {
     const { reportId, maxLeds } = determineReportId(data.length);
-    if (this.isLinux && data.length > 63) {
-      // Linux has a limit of 65 bytes for feature reports, so we need to split the data into multiple reports
-      return await this.setBigColorsOnLinux(channel, asBuffer(data));
-    }
     const maxDataBytes = maxLeds * 3;
     const offset = 2;
     const reportLength = offset + maxDataBytes;
+    if (this.isLinux && reportLength > LINUX_MAX_FEATURE_REPORT_LENGTH) {
+      // hidraw rejects feature reports above 64 bytes, so anything above the 16-pixel report is split
+      return await this.setBigColorsOnLinux(channel, asBuffer(data));
+    }
     const report = Buffer.alloc(reportLength);
     report[0] = reportId;
     report[1] = channel;
@@ -465,6 +495,12 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
 
   /**
    * A workaround for setting colors on Flex on Linux.
+   * The first 16 LEDs are sent in a single 16-pixel report (the largest one fitting hidraw's limit),
+   * every following LED is sent with its own single-pixel report on the same channel.
+   *
+   * Best-effort behaviour: Flex firmware is observed to fail single-pixel writes for LED indexes
+   * above index 22. Errors for those pixels are swallowed after retries; errors for pixels up to
+   * index 22 are rethrown to the caller.
    * @param channel
    * @param data
    */
@@ -472,14 +508,13 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
     assert(data.length % 3 === 0, 'Data length must be a multiple of 3');
     const ledOffset = 16; // First 16 LEDs are set with a single feature report
     const first16LedsData = data.subarray(0, ledOffset * 3);
-    await this.sendFeatureReport(
+    await this.setFeatureReport(
       Buffer.from([FeatureReportId.Set16Pixels, channel, ...first16LedsData]),
     );
-    const buff = asBuffer(data).subarray(ledOffset * 3); // Skip first 16 LEDs, as we use bulk transfer for those
-    // const buff = asBuffer(data);
+    const buff = data.subarray(ledOffset * 3); // Skip first 16 LEDs, as we use bulk transfer for those
     const rgbTuples: { rgb: RgbTuple; ledIndex: number }[] = [];
     for (let i = 0; i < buff.length; i += 3) {
-      const ledIndex = i + ledOffset; // Start from 16, as we already set first 16 LEDs
+      const ledIndex = ledOffset + i / 3; // Start from 16, as we already set first 16 LEDs
       // Here data is in GRB format, so we need to convert it to RGB
       const r = buff[i + 1] | 0;
       const g = buff[i] | 0;
@@ -504,8 +539,9 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
           (n) => scheduler.wait((n + 1) ** 2 * 10),
         );
       } catch (err) {
-        if (ledIndex > 22) {
+        if (ledIndex > LINUX_FLEX_LAST_RELIABLE_PIXEL_INDEX) {
           // Did you know? BlinkStick Flex firmware is buggy and LEDs 23+ are not supported?
+          // See notes-on-hardware.md; this is deliberately best-effort.
           continue;
         }
         throw err;

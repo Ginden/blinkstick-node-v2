@@ -1,34 +1,46 @@
-import { FeatureReportId } from '../../types';
+import { FeatureReportDescription, FeatureReportId } from '../../types';
+
+/**
+ * Maximum number of pixels a single bulk color report can carry for one channel.
+ * Follows from the feature-report format: the largest bulk report (`Set64Pixels`) is
+ * a channel byte followed by 64 GRB triplets.
+ */
+export const MAX_PIXELS_PER_CHANNEL = (FeatureReportDescription.Set64Pixels.bufferLength - 1) / 3;
 
 /**
  * Determines report ID and number of LEDs for the report
+ * @param byteCount Number of GRB bytes to transfer (3 per LED)
+ * @throws RangeError if the data doesn't fit into the largest bulk report
  */
-export function determineReportId(ledCount: number): {
+export function determineReportId(byteCount: number): {
   reportId: FeatureReportId;
   maxLeds: number;
 } {
   // WEIRD - Python code uses `<=`, but Node code used `<` here.
-  if (ledCount <= 8 * 3) {
+  if (byteCount <= 8 * 3) {
     return {
       reportId: FeatureReportId.Set8Pixels,
       maxLeds: 8,
     };
-  } else if (ledCount <= 16 * 3) {
+  } else if (byteCount <= 16 * 3) {
     return {
       reportId: FeatureReportId.Set16Pixels,
       maxLeds: 16,
     };
-  } else if (ledCount <= 32 * 3) {
+  } else if (byteCount <= 32 * 3) {
     return {
       reportId: FeatureReportId.Set32Pixels,
       maxLeds: 32,
     };
-  } else if (ledCount <= 64 * 3) {
+  } else if (byteCount <= MAX_PIXELS_PER_CHANNEL * 3) {
     return {
       reportId: FeatureReportId.Set64Pixels,
-      maxLeds: 64,
+      maxLeds: MAX_PIXELS_PER_CHANNEL,
     };
   }
 
-  return { reportId: FeatureReportId.Set64Pixels, maxLeds: 64 };
+  throw new RangeError(
+    `Bulk color reports carry at most ${MAX_PIXELS_PER_CHANNEL} pixels (${MAX_PIXELS_PER_CHANNEL * 3} bytes) per channel, got ${byteCount} bytes. ` +
+      'Writing more LEDs at once (e.g. a BlinkStick Pro spanning several channels) is not supported.',
+  );
 }

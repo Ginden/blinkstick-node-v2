@@ -14,6 +14,10 @@ function prepareBuffer(buffer: Buffer, red: number, green: number, blue: number)
 /**
  * Class to control a group of LEDs on a Blinkstick device.
  * Currently, it supports only "all LEDs" mode, but it can be extended to support more complex patterns.
+ *
+ * All LEDs are written in one bulk report on channel 0, which carries at most 64 LEDs.
+ * For devices configured with more LEDs (e.g. BlinkStick Pro with its default 192), writes are
+ * rejected with a `RangeError` before anything is sent, as the multi-channel mapping is unconfirmed.
  * @category Implementation details
  */
 export class LedGroup {
