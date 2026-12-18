@@ -18,6 +18,10 @@
   - Windows and MacOS use larger buffers, up to `512` bytes
   - BlinkStick Flex expects to receive buffer of `1+16*3=49` bytes for setting first 16 LEDs, but next step is `1+32*3 = 97` bytes - way above 64 bytes
   - Workaround to send multiple feature reports for LEDs beyond 16 results in USB driver errors (this occurs both on `libusb` and `hidapi` wrappers) after LED 22 (some users report failure above LED 20)
+- What the SDK does on Linux (`setColors`):
+  - The report is chosen from the encoded report length, not the input length: whenever the bulk report would exceed 64 bytes (anything above 16 LEDs), the SDK sends the 16-pixel report for LEDs 0–15 and then one single-pixel report (`0x05`) per LED 16+, on the requested channel.
+  - Errors for single-pixel writes up to index 22 are rethrown after retries.
+  - Errors for indexes above 22 are swallowed after retries (best effort), because of the firmware limit observed above. This is a hardware observation on my Flex, not something derived from the report format.
 - Based on reading Python code, it seems that BlinkStick Pro has similiar issue
   - BlinkStick Pro has up to 192 LEDs, so it would require sending feature reports of `1+192*3=577` bytes, exceeding even Windows/MacOS limits
   - Data is sent per-channel (R/G/B) - so it would require 3 feature reports of `1+64*3=193` bytes each, which is still above 64 bytes limit
