@@ -393,19 +393,59 @@ If you get an error message on Linux:
 
     Error: cannot open device with path /dev/hidraw0
 
-Please run the following command:
+your user cannot open the BlinkStick's device node. Grant access only to the account that needs it; avoid `MODE="0666"`, which lets every local account write to the device (including its persistent InfoBlock storage).
 
-    echo "KERNEL==\"hidraw*\", SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"20a0\", ATTRS{idProduct}==\"41e5\", MODE=\"0666\"" | sudo tee /etc/udev/rules.d/85-blinkstick-hid.rules
+Both rules below match the BlinkStick USB ID `20a0:41e5` and cover the two device nodes the library may open:
 
-Then either restart the computer or run the following command to reload udev rules:
+- `/dev/hidrawN` – used by the default `node-hid` backend,
+- `/dev/bus/usb/BBB/DDD` – used by the `libusb` backend (`usb` namespace).
+
+**Desktop user (active local session).** The `uaccess` tag makes systemd-logind add an ACL for the user of the active local session; everyone else gets no access (`MODE="0660"`, owned by `root`):
+
+```shell
+sudo tee /etc/udev/rules.d/70-blinkstick.rules <<'EOF'
+# node-hid: /dev/hidrawN
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="20a0", ATTRS{idProduct}=="41e5", MODE="0660", TAG+="uaccess"
+# libusb: /dev/bus/usb/BBB/DDD
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="20a0", ATTR{idProduct}=="41e5", MODE="0660", TAG+="uaccess"
+EOF
+```
+
+Rule order matters: the `uaccess` tag is only acted upon by systemd's `73-seat-late.rules`, so the file name must sort before `73-` (hence `70-`). The old `85-…` name would be too late.
+
+**Headless service (no login session).** Use a dedicated group instead and add the service account to it:
+
+```shell
+sudo groupadd --system blinkstick
+sudo usermod -aG blinkstick my-service-user   # or SupplementaryGroups=blinkstick in a systemd unit
+sudo tee /etc/udev/rules.d/70-blinkstick.rules <<'EOF'
+# node-hid: /dev/hidrawN
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="20a0", ATTRS{idProduct}=="41e5", GROUP="blinkstick", MODE="0660"
+# libusb: /dev/bus/usb/BBB/DDD
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="20a0", ATTR{idProduct}=="41e5", GROUP="blinkstick", MODE="0660"
+EOF
+```
+
+Check the rule syntax with `udevadm verify /etc/udev/rules.d/70-blinkstick.rules` (systemd 254+; you can also run it on a copy of the file before installing it — the group variant needs the group to exist). Then reload the rules and re-plug the device (or trigger the events):
 
     sudo udevadm control --reload-rules && sudo udevadm trigger
 
-If you use `libusb`, you may need slightly different rule:
+Inspect the effective permissions:
 
+```shell
+# node-hid: find the hidraw node(s) of the BlinkStick and show owner, mode and ACL
+for d in $(grep -l 'HID_ID=0003:000020A0:000041E5' /sys/class/hidraw/*/device/uevent); do
+  node=/dev/$(basename "$(dirname "$(dirname "$d")")")
+  ls -l "$node" && getfacl -p "$node"
+done
+# libusb: /dev/bus/usb/<bus>/<device> as reported by lsusb
+lsusb -d 20a0:41e5 | while read -r _ bus _ dev _; do
+  node=/dev/bus/usb/$bus/${dev%:}
+  ls -l "$node" && getfacl -p "$node"
+done
 ```
-SUBSYSTEM=="usb", ATTR{idVendor}=="20a0", ATTR{idProduct}=="41e5", MODE="0666"
-```
+
+You should see `crw-rw----` with owner `root`, plus `user:<you>:rw-` in the ACL (desktop variant) or group `blinkstick` (service variant). Other accounts have no access. You may need to log out and back in after `usermod`.
 
 ## Contributing
 
