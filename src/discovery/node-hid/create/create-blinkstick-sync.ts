@@ -7,6 +7,13 @@ import { BlinkstickSync } from '../../../core/versions/blinkstick.sync';
  * @category Discovery
  */
 export function createBlinkstickSync(device: MinimalDevice) {
-  const hidDevice = device.path ? new HID(device.path) : new HID(device.vendorId, device.productId);
-  return new BlinkstickSync(hidDevice);
+  return new BlinkstickSync(openHidSync(device));
+}
+
+/**
+ * Opens a synchronous node-hid handle for a device.
+ * @internal
+ */
+export function openHidSync(device: MinimalDevice): HID {
+  return device.path ? new HID(device.path) : new HID(device.vendorId, device.productId);
 }
