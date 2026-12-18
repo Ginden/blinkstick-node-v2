@@ -716,7 +716,7 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
    * - channel=0: Channel is represented as 0=R, 1=G, 2=B
    * - index=0: The index of the LED
    * - duration=1000: How long should the morph animation last in milliseconds
-   * - steps=50: How many steps for color changes
+   * - steps: How many color writes to make; the last one is always the exact target color. Defaults to one step per ~33ms (at least one)
    * @deprecated Use animation API instead
    */
   async morph(...args: ColorOptions<MorphOptions>) {
@@ -725,7 +725,8 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
     const duration = params.options.duration ?? 1000;
     let steps = params.options.steps;
     if (steps === undefined || steps <= 0 || duration / steps < 17) {
-      steps = (duration / 33) | 0; // 33ms is approximately 30 FPS
+      // 33ms is approximately 30 FPS. Durations shorter than that still get a single step to the target.
+      steps = Math.max(1, (duration / 33) | 0);
     }
     const stepDuration = Math.round(duration / steps);
 
@@ -737,14 +738,16 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
       [this.abortController.signal, params.options.signal].filter(isDefined),
     );
 
-    for (let count = 0; count < steps; count++) {
-      const nextRed = clampRgb(cr + ((params.r - cr) / steps) * count);
-      const nextGreen = clampRgb(cg + ((params.g - cg) / steps) * count);
-      const nextBlue = clampRgb(cb + ((params.b - cb) / steps) * count);
-      const t0 = performance.now();
+    // Steps are 1..steps, so the last write is exactly the target color.
+    // Each step ends at an absolute deadline, so timer rounding doesn't accumulate over the animation.
+    const start = performance.now();
+    for (let count = 1; count <= steps; count++) {
+      signal.throwIfAborted();
+      const nextRed = clampRgb(cr + ((params.r - cr) * count) / steps);
+      const nextGreen = clampRgb(cg + ((params.g - cg) * count) / steps);
+      const nextBlue = clampRgb(cb + ((params.b - cb) * count) / steps);
       await this.setColor(nextRed, nextGreen, nextBlue, params.options);
-      const elapsedTime = performance.now() - t0;
-      const sleepTime = stepDuration - elapsedTime;
+      const sleepTime = Math.ceil(start + stepDuration * count - performance.now());
       if (sleepTime > 0) {
         await setTimeout(sleepTime, null, { signal });
       } else if (this.isSync) {
@@ -772,7 +775,7 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
    * - channel=0: Channel is represented as 0=R, 1=G, 2=B
    * - index=0: The index of the LED
    * - duration=1000: How long should the pulse animation last in milliseconds (this time is actually doubled, keeping it in-line with legacy behavior)
-   * - steps=50: How many steps for color changes
+   * - steps: How many color writes to make; the last one is always the exact target color. Defaults to one step per ~33ms (at least one)
    * @deprecated Use animation API instead
    */
   async pulse(...options: ColorOptions<MorphOptions>) {

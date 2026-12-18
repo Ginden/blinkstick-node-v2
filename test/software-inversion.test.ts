@@ -62,4 +62,16 @@ describe('software inversion', () => {
       [1, 254, 253, 252],
     ]);
   });
+
+  it('legacy morph starts from the logical color of an inverted device', async () => {
+    const { stick, transport } = createRecordingStrip();
+    stick.inverse = true;
+    // Device bytes (155, 255, 255) are logical (100, 0, 0).
+    transport.setFirstPixel([155, 255, 255]);
+    await stick.morph(200, 0, 0, { duration: 40, steps: 2 });
+    expect(transport.sent).toEqual([
+      [1, 105, 255, 255],
+      [1, 55, 255, 255],
+    ]);
+  });
 });
