@@ -5,6 +5,8 @@ import { types } from 'node:util';
 /**
  * @summary Repeats an animation a specified number of times.
  * @remarks Note that passing a generator object to repeat will not work as expected;
+ * With `times = Infinity`, repetition ends as soon as a whole pass of the source yields no frames
+ * (e.g. an empty source, or a factory that returns an empty iterable), instead of restarting forever.
  * @category Animation
  */
 export function repeat(
@@ -23,7 +25,14 @@ export function repeat(
     return {
       [Symbol.asyncIterator]: async function* () {
         while (true) {
-          yield* typeof animation === 'function' ? animation() : animation;
+          let yieldedAnyFrame = false;
+          for await (const frame of typeof animation === 'function' ? animation() : animation) {
+            yieldedAnyFrame = true;
+            yield frame;
+          }
+          if (!yieldedAnyFrame) {
+            return;
+          }
         }
       },
     } as FrameIterable;
