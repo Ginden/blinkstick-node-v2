@@ -52,18 +52,16 @@ export class RecordingTransport extends UsbTransport {
   public readonly pendingWrites: Deferred<number>[] = [];
   /** Responses for getFeatureReport, by report ID */
   public readonly reports = new Map<number, Buffer>();
-  /** Optional failure injected into the next sendFeatureReport call */
-  public failNextWrite: Error | null = null;
+  /** Failure thrown by every sendFeatureReport call while set */
+  public failWrites: Error | null = null;
 
   constructor(private readonly info: MinimalDeviceInfo = flexInfo) {
     super();
   }
 
   async sendFeatureReport(data: Buffer): Promise<number> {
-    if (this.failNextWrite) {
-      const err = this.failNextWrite;
-      this.failNextWrite = null;
-      throw err;
+    if (this.failWrites) {
+      throw this.failWrites;
     }
     const copy = Buffer.from(data);
     (this.closed ? this.sentAfterClose : this.sent).push(copy);

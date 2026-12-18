@@ -36,3 +36,20 @@ findFirst()
   .schedule((b) => b.setMode(2))
   .schedule((b) => b.loadLedCountFromDevice());
 ```
+
+### Animation runner lifecycle
+
+`blinkstick.animation` owns at most one running animation at a time.
+
+- `run()` rejects if another animation is running; `runNew()` and `runAndForget()` replace it.
+- A run **resolves** when all frames were played, and also when it is stopped (`animation.stop()`, `blinkstick.stop()`,
+  `blinkstick.close()`, changing `ledCount`) or replaced - regardless of whether it was writing a frame, waiting for the
+  frame's duration or waiting for the next frame from your iterable.
+- A run **rejects** with `signal.reason` when the `signal` you passed is aborted, and with the original error when a
+  device write or your frame source fails.
+- `runAndForget()` calls its callback exactly once when the run settles: `null` for the resolved cases above, the error
+  otherwise.
+- Invalid input (e.g. an empty list of animations) rejects without stopping the animation that is currently running.
+- A frame write already in progress is never interrupted. `animation.stop()`, `blinkstick.stop()` and
+  `blinkstick.close()` resolve only after it settled (the device is closed afterwards), and a replacement animation starts
+  writing only after it settled. A stopped or replaced run never writes another frame.

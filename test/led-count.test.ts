@@ -67,7 +67,7 @@ describe('LED count changes', () => {
   });
 
   it('keeps the previous count when the persistent write fails', async () => {
-    transport.failNextWrite = new Error('USB gone');
+    transport.failWrites = new Error('USB gone');
     await expect(stick.setLedCountAtDevice(5)).rejects.toThrow('USB gone');
     expect(stick.ledCount).toBe(32);
   });

@@ -7,6 +7,10 @@ describe('combine', () => {
     expect(() => combine()).toThrowError('At least one animation is required');
   });
 
+  it('throws at setup if an animation is not iterable', () => {
+    expect(() => combine([new SimpleFrame([1, 2, 3], 10)], 42 as never)).toThrowError();
+  });
+
   it('combines two animations sequentially', async () => {
     async function* a() {
       yield new SimpleFrame([1, 2, 3], 10);

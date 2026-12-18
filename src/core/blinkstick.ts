@@ -267,6 +267,7 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
 
   /**
    * @summary Close BlinkStick device and stop all animations
+   * @remarks The device is closed only after a frame write of a running animation that is already in progress has settled.
    */
   async close() {
     blinkstickFinalizationRegistry.unregister(this);
@@ -280,9 +281,10 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
 
   /**
    * Stop all animations
+   * @remarks Resolves after a frame write of the stopped animation that is already in progress has settled.
    */
   async stop() {
-    await this.animation?.stop();
+    await this._animation?.stop();
     this.abortController.abort();
     this.abortController = new AbortController();
   }
