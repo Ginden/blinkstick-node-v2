@@ -5,10 +5,41 @@ import { assert } from 'tsafe';
 
 interface LedState {
   frames: SimpleFrame[];
-  index: number; // index of *current* simple frame in `frames`
-  remaining: number; // remaining time of the current frame (0 when finished)
+  index: number; // index of *current* visible (positive-duration) frame in `frames`
+  remaining: number; // remaining time of the current frame
   startedAtBoundary: boolean; // whether the current frame began at the previous boundary
-  lastRgb: RgbTuple; // colour that should be displayed once the animation finishes
+  exhausted: boolean; // no visible frames left - the LED shows `fillMissingEndWith`
+}
+
+/**
+ * Index of the first frame at or after `from` with a positive duration, or `null` if none.
+ * Zero-duration frames are instantaneous changes and are never displayed.
+ */
+function findVisibleFrame(frames: readonly SimpleFrame[], from: number): number | null {
+  for (let i = from; i < frames.length; i++) {
+    if (frames[i].duration > 0) {
+      return i;
+    }
+  }
+  return null;
+}
+
+/**
+ * Moves the LED to the first visible frame at or after `from`, or marks it as exhausted.
+ * When `maxDuration` is given, the new frame's first slice is capped to it.
+ */
+function enterFrame(st: LedState, from: number, maxDuration?: number): void {
+  const index = findVisibleFrame(st.frames, from);
+  if (index === null) {
+    st.exhausted = true;
+    st.remaining = 0;
+    st.startedAtBoundary = false;
+    return;
+  }
+  const { duration } = st.frames[index];
+  st.index = index;
+  st.remaining = maxDuration === undefined ? duration : Math.min(duration, maxDuration);
+  st.startedAtBoundary = true;
 }
 
 /**
@@ -24,7 +55,10 @@ interface LedState {
  *    their current one has not finished yet. This keeps colour-changes across
  *    LEDs perfectly aligned (see the third test case).
  *
- * 3. When a LED runs out of simple frames it transitions to `fillMissingEndWith` parameter value, defaulting to black.
+ * 3. When a LED runs out of simple frames (or has none at all) it shows `fillMissingEndWith`, defaulting to black,
+ *    until every LED has finished.
+ *
+ * 4. Zero-duration frames are instantaneous and never displayed; the LED continues with its next frame.
  * @experimental
  * @category Animation
  */
@@ -42,35 +76,23 @@ export function convertSimpleFramesToComplexFrame(
 
   return {
     *[Symbol.iterator](): Generator<ComplexFrame> {
-      // Initialise LED states
       const states: LedState[] = perLedFrames.map((frames): LedState => {
-        if (frames.length === 0) {
-          return {
-            frames,
-            index: 0,
-            remaining: 0,
-            startedAtBoundary: true,
-            lastRgb: fillMissingEndWith,
-          };
-        }
-        return {
+        const st: LedState = {
           frames,
           index: 0,
-          remaining: frames[0].duration,
+          remaining: 0,
           startedAtBoundary: true,
-          lastRgb: frames[frames.length - 1].rgb,
+          exhausted: false,
         };
+        enterFrame(st, 0);
+        return st;
       });
 
-      const colourBuffer: RgbTuple[] = Array.from({ length: ledCount }, () => [
-        ...fillMissingEndWith,
-      ]) as RgbTuple[];
-
       while (true) {
-        // Determine the minimum positive remaining time amongst *active* LEDs.
+        // Determine the minimum remaining time amongst *active* LEDs.
         let minStep = Number.POSITIVE_INFINITY;
         for (const s of states) {
-          if (s.remaining > 0 && s.remaining < minStep) {
+          if (!s.exhausted && s.remaining < minStep) {
             minStep = s.remaining;
           }
         }
@@ -80,59 +102,31 @@ export function convertSimpleFramesToComplexFrame(
           break;
         }
 
-        // Snapshot colours for the upcoming complex frame.
-        for (let i = 0; i < ledCount; i++) {
-          const st = states[i];
-          if (st.remaining === 0) {
-            colourBuffer[i] = st.lastRgb;
-          } else {
-            const rgb = st.frames[st.index].rgb;
-            assert(rgb, `RGB value for LED ${i} at index ${st.index} is not defined`);
-            colourBuffer[i] = st.frames[st.index].rgb;
-          }
-        }
-
-        yield ComplexFrame.createValid(colourBuffer.slice(), minStep);
+        const colours: RgbTuple[] = states.map((st) =>
+          st.exhausted ? fillMissingEndWith : st.frames[st.index].rgb,
+        );
+        yield ComplexFrame.createValid(colours, minStep);
 
         // Flag to indicate that at least one LED ends *naturally* with this slice.
-        let someLedEnded = false;
-        for (const st of states) {
-          if (st.remaining === minStep && st.remaining > 0) {
-            someLedEnded = true;
-            break;
-          }
-        }
+        const someLedEnded = states.some((st) => !st.exhausted && st.remaining === minStep);
 
         // Update LED states.
         for (const st of states) {
-          if (st.remaining === 0) {
-            continue; // already finished; colour frozen in `lastRgb`.
+          if (st.exhausted) {
+            continue;
           }
 
-          const naturalEnd = st.remaining === minStep;
-          const shouldCut =
-            !naturalEnd && st.startedAtBoundary && someLedEnded && st.index + 1 < st.frames.length;
-
-          if (naturalEnd || shouldCut) {
-            // Move to next frame if available.
-            if (st.index + 1 < st.frames.length) {
-              st.index += 1;
-              // If we arrived here because of a forced cut, we want the first
-              // slice of the *new* frame to last exactly `minStep` – this
-              // keeps all LEDs in sync. Otherwise, play the frame in full.
-              st.remaining = shouldCut
-                ? Math.min(st.frames[st.index].duration, minStep)
-                : st.frames[st.index].duration;
-
-              // Mark as boundary-started ONLY when we transitioned due to a
-              // forced cut. Frames that begin after their *own* natural end
-              // should *not* be subject to an immediate cut in the next slice.
-              st.startedAtBoundary = true;
-            } else {
-              // No more frames for this LED.
-              st.remaining = 0;
-              st.startedAtBoundary = false;
-            }
+          if (st.remaining === minStep) {
+            // Natural end - play the next visible frame in full.
+            enterFrame(st, st.index + 1);
+          } else if (
+            st.startedAtBoundary &&
+            someLedEnded &&
+            findVisibleFrame(st.frames, st.index + 1) !== null
+          ) {
+            // Forced cut - the first slice of the next frame lasts at most `minStep`
+            // to keep all LEDs in sync.
+            enterFrame(st, st.index + 1, minStep);
           } else {
             // Continue current frame.
             st.remaining -= minStep;
