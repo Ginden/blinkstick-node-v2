@@ -8,25 +8,35 @@ import { morph } from './morph';
 import { clampRgb } from '../../utils';
 import type { RgbTuple } from '../../types';
 import { assertFpsBelow100 } from '../helpers/assert-fps-below-100';
+import { distributeDuration } from '../helpers/distribute-duration';
+
+function assertSameLedCount(a: ComplexFrame, b: ComplexFrame) {
+  assert(
+    a.colors.length === b.colors.length,
+    `Cannot morph between frames with different LED counts (${a.colors.length} and ${b.colors.length})`,
+  );
+}
 
 /**
- * @summary Morphs between two complex frames.
+ * @summary Generates intermediate frames morphing from one complex frame to another.
+ * @remarks Like `morph`, the start and end frames themselves are not included.
  * @category Animation
  */
 export function morphBetweenComplexFrames(
-  firstFrameAsComplexFrame: ComplexFrame,
-  lastFrameAsComplexFrame: ComplexFrame,
+  fromFrame: ComplexFrame,
+  toFrame: ComplexFrame,
   overMs: number,
   stepsRaw?: number,
 ): Iterable<ComplexFrame> {
   const steps = (stepsRaw ?? overMs / 60) | 0;
   assert(steps > 0, 'Steps must be greater than 0');
-  assert(steps * 10 < overMs, 'Frame FPS is too high, please reduce steps or increase overMs');
+  assertFpsBelow100(overMs, steps);
+  assertSameLedCount(fromFrame, toFrame);
+  const durations = distributeDuration(overMs, steps);
   return {
     *[Symbol.iterator]() {
-      const firstFrame = firstFrameAsComplexFrame.colors;
-      const lastFrame = lastFrameAsComplexFrame.colors;
-      const stepDuration = overMs / steps;
+      const firstFrame = fromFrame.colors;
+      const lastFrame = toFrame.colors;
 
       for (let i = 0; i < steps; i++) {
         const progress = (i + 1) / (steps + 1);
@@ -40,7 +50,7 @@ export function morphBetweenComplexFrames(
           }) as RgbTuple;
         });
 
-        yield new ComplexFrame(colors, stepDuration);
+        yield new ComplexFrame(colors, durations[i]);
       }
     },
   };
@@ -89,19 +99,21 @@ export function morphComplex(
       if (firstTargetFrame instanceof SimpleFrame && lastSourceFrame instanceof SimpleFrame) {
         yield* morph(lastSourceFrame.rgb, firstTargetFrame.rgb, overMs, steps);
       } else {
-        const ledCount = [firstTargetFrame, lastSourceFrame]
-          .filter<ComplexFrame>((v) => v instanceof ComplexFrame)
-          .pop()!.colors.length;
-        const firstFrameAsComplexFrame: ComplexFrame =
-          firstTargetFrame instanceof ComplexFrame
-            ? firstTargetFrame
-            : ComplexFrame.fromSimpleFrame(firstTargetFrame, ledCount);
-        const lastFrameAsComplexFrame: ComplexFrame =
+        const ledCount = (
+          lastSourceFrame instanceof ComplexFrame
+            ? lastSourceFrame
+            : (firstTargetFrame as ComplexFrame)
+        ).colors.length;
+        const fromFrame =
           lastSourceFrame instanceof ComplexFrame
             ? lastSourceFrame
             : ComplexFrame.fromSimpleFrame(lastSourceFrame, ledCount);
+        const toFrame =
+          firstTargetFrame instanceof ComplexFrame
+            ? firstTargetFrame
+            : ComplexFrame.fromSimpleFrame(firstTargetFrame, ledCount);
 
-        yield* morphBetweenComplexFrames(firstFrameAsComplexFrame, lastFrameAsComplexFrame, overMs);
+        yield* morphBetweenComplexFrames(fromFrame, toFrame, overMs, steps);
       }
 
       yield firstTargetFrame;
