@@ -282,7 +282,7 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
     const params = interpretParameters(...options);
     if (this.requiresSoftwareColorPatch) {
       // eslint-disable-next-line prefer-const
-      let [cr, cg, cb] = await this.getColor();
+      let [cr, cg, cb] = await this.getColor(params.options.index ?? 0);
 
       if (params.r == cg && params.g == cr && params.b == cb) {
         // TODO: figure out why original code never changed cb here.
@@ -291,10 +291,10 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
         } else if (cg > 0) {
           cg = cg - 1;
         }
-        await this.sendColor(interpretParameters(cr, cg, cb));
-        await this.sendColor(interpretParameters(params.r, params.g, params.b));
+        await this.sendColor(interpretParameters(cr, cg, cb, params.options));
+        await this.sendColor(interpretParameters(params.r, params.g, params.b, params.options));
       } else {
-        await this.sendColor(interpretParameters(params.r, params.g, params.b));
+        await this.sendColor(interpretParameters(params.r, params.g, params.b, params.options));
       }
       return;
     } else {
@@ -309,7 +309,7 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
       b,
       options: { channel = 0, index = 0 },
     } = params;
-    if (params.options.channel === 0 && params.options.index === 0) {
+    if (channel === 0 && index === 0) {
       return await this.setFeatureReport(Buffer.from([FeatureReportId.SetFirst, r, g, b]));
     } else {
       return await this.setFeatureReport(
