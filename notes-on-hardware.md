@@ -26,6 +26,15 @@
   - BlinkStick Pro has up to 192 LEDs, so it would require sending feature reports of `1+192*3=577` bytes, exceeding even Windows/MacOS limits
   - Data is sent per-channel (R/G/B) - so it would require 3 feature reports of `1+64*3=193` bytes each, which is still above 64 bytes limit
 
+## Per-channel capacity (BlinkStick Pro)
+
+- Established from the feature-report format (no hardware needed):
+  - The largest bulk report (`0x09`, `Set64Pixels`) is a channel byte followed by `64` GRB triplets, so one bulk write carries at most `64` LEDs for one channel.
+  - `setColors()` rejects anything above `64` LEDs with a `RangeError` before sending any report (on every platform). It used to silently truncate to the first `64` LEDs.
+- NOT established (no report captures, I don't own a BlinkStick Pro):
+  - That Pro's advertised `192` LEDs map to channels `0`, `1` and `2` with `64` LEDs each, and how the outputs are wired in supported Pro setups.
+  - Because of that, `leds().setColor()`, `leds().turnOff()` and `turnOffAll()` on a device with `ledCount > 64` (including Pro's default `192`) reject with a `RangeError` before writing, instead of guessing a multi-channel layout. Set `ledCount` to `64` or fewer (or use `setColors(channel, data)` per channel yourself) to drive a Pro.
+
 ## Hardware
 
 Currently, I own BlinkStick Nano, BlinkStick Flex and BlinkStick Square devices.

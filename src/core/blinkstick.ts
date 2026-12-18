@@ -470,6 +470,8 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
    * Note - this method seemingly has DIFFERENT behavior on different devices.
    * @param channel Channel is represented as 0=R, 1=G, 2=B
    * @param data LED data in the following format: [g0, r0, b0, g1, r1, b1...]
+   * @throws RangeError if data holds more than 64 LEDs (the per-channel capacity of bulk reports);
+   * nothing is sent in that case.
    */
   async setColors(channel: Channel, data: number[] | Uint8Array | Buffer) {
     const { reportId, maxLeds } = determineReportId(data.length);
