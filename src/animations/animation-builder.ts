@@ -9,7 +9,6 @@ import { WaitFrame } from './frame/wait-frame';
 import { types } from 'node:util';
 import { wrapGeneratorForAnimation } from './helpers/wrap-generator-function-in-object';
 import { morphComplex } from './common/morph-complex';
-import { assertFpsBelow100 } from './helpers/assert-fps-below-100';
 import { repeat } from './helpers/repeat';
 import { transformEachFrame, TransformEachFrameCb } from './helpers/transform-each-frame';
 import { assert } from 'tsafe';
@@ -80,9 +79,10 @@ export class AnimationBuilder {
 
   /**
    * @summary Adds a pulse animation to the current animation.
+   * @param steps Brightness increments per half of the pulse, see `PulseOptions.steps`.
+   * Defaults to roughly 30 FPS.
    */
-  public addPulse(color: ColorInput, overMs: number, steps = overMs / 60) {
-    assertFpsBelow100(overMs, steps);
+  public addPulse(color: ColorInput, overMs: number, steps?: number) {
     this.subAnimations.push(pulse(colorInputToRgbTuple(color), { steps, overMs }));
     return this;
   }
@@ -100,7 +100,11 @@ export class AnimationBuilder {
    * and first frame of the new one.
    * @throws If any of the current sub-animations are generators.
    */
-  smoothTransitionToAnimation(animation: FrameIterable, ms: number, steps = ms / 60) {
+  smoothTransitionToAnimation(
+    animation: FrameIterable,
+    ms: number,
+    steps = Math.max(1, Math.floor(ms / 60)),
+  ) {
     this.assertNoGenerators();
     this.subAnimations = [morphComplex(combine(...this.subAnimations), animation, ms, steps)];
     return this;

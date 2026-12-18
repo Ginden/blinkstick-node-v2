@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { morph } from './morph';
 import { RgbTuple } from '../../types';
+import { Animation } from '../animation-description';
+import { asyncCollect } from '../helpers/iterate';
+import { SimpleFrame } from '../frame/simple-frame';
 
 describe('morph', () => {
   it('throws if steps <= 0', () => {
@@ -25,5 +28,31 @@ describe('morph', () => {
     const white = [255, 255, 255] as RgbTuple;
     const frames = Array.from(morph(black, white, 100, 5));
     expect(frames).toHaveLength(5);
+  });
+
+  it('short default morph emits whole frames totalling the requested time', async () => {
+    const frames = (await asyncCollect(Animation.morph('black', 'white', 20))) as SimpleFrame[];
+    expect(frames.map((f) => [f.rgb, f.duration])).toEqual([[[127, 127, 127], 20]]);
+  });
+
+  it('fractional steps are rounded down and durations sum to overMs', () => {
+    // 100 / 17 = 5.88 steps -> 5 intermediate frames of 20 ms
+    const frames = Array.from(morph([0, 0, 0], [60, 120, 180], 100, 100 / 17));
+    expect(frames.map((f) => [f.rgb, f.duration])).toEqual([
+      [[10, 20, 30], 20],
+      [[20, 40, 60], 20],
+      [[30, 60, 90], 20],
+      [[40, 80, 120], 20],
+      [[50, 100, 150], 20],
+    ]);
+  });
+
+  it('distributes nondivisible time without drift', () => {
+    const frames = Array.from(morph([0, 0, 0], [40, 40, 40], 50, 3));
+    expect(frames.map((f) => [f.rgb, f.duration])).toEqual([
+      [[10, 10, 10], 16],
+      [[20, 20, 20], 17],
+      [[30, 30, 30], 17],
+    ]);
   });
 });

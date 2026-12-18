@@ -3,6 +3,9 @@ import { ComplexFrame } from '../frame/complex-frame';
 import type { RgbTuple } from '../../types';
 import { assert } from 'tsafe';
 
+/** Output frames shorter than this are coalesced to keep the rate at or below 100 FPS. */
+const MIN_FRAME_MS = 10;
+
 /**
  * @category Animation
  */
@@ -20,6 +23,10 @@ export type WaveOptions = {
  *    animationDuration + lagMs × (ledCount - 1)
  * and avoids the subtle frame-cutting rules of
  * `convertSimpleFramesToComplexFrame`.
+ *
+ * Colour changes closer together than 10 ms are coalesced into one output frame showing the
+ * state at its start (the wave keeps advancing between frames); the last frame always shows
+ * the final state of every LED.
  * @experimental
  * @category Animation
  */
@@ -54,53 +61,44 @@ export function wave(
   const uniq: number[] = [];
   for (const t of changeTs) if (uniq[uniq.length - 1] !== t) uniq.push(t);
 
-  // Helper: colour of given LED at (inclusive) time `t`.
-  function colourAt(led: number, t: number): RgbTuple {
-    const start = led * lagMs;
-    if (t < start) return [...fillWith] as RgbTuple;
-    let rel = t - start;
-    for (const f of srcFrames) {
-      if (rel < f.duration) return f.rgb;
-      rel -= f.duration;
-    }
-    return srcFrames[srcFrames.length - 1].rgb;
-  }
+  const end = uniq[uniq.length - 1];
+  // Every LED shows its final colour from this timestamp on.
+  const finalStateTs = uniq.length >= 2 ? uniq[uniq.length - 2] : 0;
 
   return {
     *[Symbol.iterator](): Generator<ComplexFrame> {
-      const MIN_MS = 10; // do not emit frames shorter than this
+      const last = uniq.length - 1;
+      const lastSrc = srcFrames.length - 1;
+      // Per-LED index of the source frame shown at the last sampled time. Sample times only
+      // increase, so each cursor moves forward and the whole traversal is linear in the source.
+      const cursors = new Array<number>(ledCount).fill(0);
 
-      let prev: ComplexFrame | null = null;
+      // Colour of given LED at (inclusive) time `t`.
+      const colourAt = (led: number, t: number): RgbTuple => {
+        const rel = t - led * lagMs;
+        if (rel < 0) return [...fillWith] as RgbTuple;
+        let k = cursors[led];
+        // frame k covers [cumulativeEnds[k], cumulativeEnds[k + 1]); zero-length frames are skipped
+        while (k < lastSrc && cumulativeEnds[k + 1] <= rel) k += 1;
+        cursors[led] = k;
+        return srcFrames[k].rgb;
+      };
 
-      for (let i = 0; i < uniq.length - 1; i += 1) {
+      let i = 0;
+      while (i < last) {
         const start = uniq[i];
-        const end = uniq[i + 1];
-        const duration = end - start;
-
+        // Coalesce changes closer than MIN_FRAME_MS into one output interval.
+        let j = i + 1;
+        while (j < last && uniq[j] - start < MIN_FRAME_MS) j += 1;
+        // A tail shorter than MIN_FRAME_MS is absorbed into this interval.
+        if (j < last && end - uniq[j] < MIN_FRAME_MS) j = last;
+        // The final interval shows the final state, so the wave never ends mid-way.
+        const sampleAt = j === last && i > 0 ? finalStateTs : start;
         const colours: RgbTuple[] = Array.from({ length: ledCount }, (_, led) =>
-          colourAt(led, start),
+          colourAt(led, sampleAt),
         );
-
-        const frame = new ComplexFrame(colours, duration);
-
-        if (!prev) {
-          prev = frame;
-          continue;
-        }
-
-        if (frame.duration < MIN_MS) {
-          // Merge very short slice into previous frame to avoid excessive FPS.
-          prev.duration += frame.duration;
-          continue;
-        }
-
-        // Emit previous frame now that we know the current one is long enough.
-        yield prev;
-        prev = frame;
-      }
-
-      if (prev) {
-        yield prev;
+        yield new ComplexFrame(colours, uniq[j] - start);
+        i = j;
       }
     },
   };
