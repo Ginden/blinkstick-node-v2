@@ -82,7 +82,9 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
   public abstract readonly isSync: boolean;
   protected abortController: AbortController = new AbortController();
   /**
-   * Changes the default retry count for sending feature reports.
+   * Default number of attempts (not retries after the first one) made when sending or reading feature reports.
+   * `1` means a single attempt without retrying. Must be a positive integer; other values make I/O methods
+   * relying on the default reject with a `RangeError` before touching the device.
    */
   public defaultRetryCount = 5;
   /**
@@ -602,7 +604,7 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
    *
    * @param reportId Report ID to receive
    * @param data Data to send to the device
-   * @param maxRetries Maximum number of retries
+   * @param maxRetries Maximum number of attempts, defaults to `defaultRetryCount`
    */
   async setFeatureReportAndRead(
     reportId: number,
@@ -619,9 +621,9 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
   /**
    * Set a feature report to the device.
    * @param data - First byte is report ID, the rest is data
-   * @param maxRetries
+   * @param maxRetries Maximum number of attempts, defaults to `defaultRetryCount`
    */
-  async setFeatureReport(data: Buffer, maxRetries: number = 5) {
+  async setFeatureReport(data: Buffer, maxRetries: number = this.defaultRetryCount) {
     await retryNTimes(maxRetries, () => this.sendFeatureReport(data), {
       reportId: data[0],
       dataLength: data.length,
@@ -789,14 +791,17 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
    *
    * @param {Number} reportId Report ID to receive
    * @param {Number} length Expected length of the report
-   * @param {Number} maxRetries Maximum number of retries
+   * @param {Number} maxRetries Maximum number of attempts, defaults to `defaultRetryCount`
    */
   async getFeatureReport(
     reportId: number,
     length: number,
     maxRetries: number = this.defaultRetryCount,
   ): Promise<Buffer> {
-    return retryNTimes(maxRetries, async () => this.getFeatureReportRaw(reportId, length));
+    return retryNTimes(maxRetries, async () => this.getFeatureReportRaw(reportId, length), {
+      reportId,
+      reportLength: length,
+    });
   }
 
   /**
