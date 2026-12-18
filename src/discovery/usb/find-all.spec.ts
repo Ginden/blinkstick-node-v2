@@ -79,4 +79,19 @@ describe('usb.findAll', () => {
 
     expect(await discover()).toEqual([]);
   });
+
+  it('closes BlinkSticks already opened when another one fails to open', async () => {
+    const healthy = new FakeLibUsbDevice({ serialNumber: 'BS000005-3.0', kernelDrivers: [true] });
+    const busy = new FakeLibUsbDevice({ serialNumber: 'BS000006-3.0' });
+    const claimError = new Error('LIBUSB_ERROR_BUSY');
+    busy.allInterfaces[0].claimError = claimError;
+    bus.devices = [healthy, busy];
+
+    await expect(discover()).rejects.toBe(claimError);
+
+    expect(healthy.isOpen).toBe(false);
+    expect(healthy.allInterfaces[0].claimed).toBe(false);
+    expect(healthy.allInterfaces[0].kernelDriverActive).toBe(true);
+    expect(busy.isOpen).toBe(false);
+  });
 });

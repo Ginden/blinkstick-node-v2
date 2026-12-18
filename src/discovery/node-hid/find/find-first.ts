@@ -1,20 +1,22 @@
 import { createBlinkstickAsync } from '../create/create-blinkstick-async';
-import { findBlinkSticks } from './find-blink-sticks';
-import { findRawDevicesAsync } from './find-raw-devices';
+import { findRawDevicesAsync, findRawDevicesSync } from './find-raw-devices';
+import { createBlinkstickSync } from '../create/create-blinkstick-sync';
+import { closeAndRethrow } from '../../acquire';
 import { type BlinkstickSync } from '../../../core';
 import { createDiscoverFilterFn, DiscoveryFilter } from '../../discovery-filter';
 
 /**
  * @summary Find first attached BlinkStick and create a BlinkStickSync object.
  * @remarks Optionally takes a filter (device name or function) to find a specific BlinkStick.
- * Returns null if no BlinkStick is found.
+ * Only the selected device is opened. Returns null if no BlinkStick is found.
  * @category Discovery
  */
 export function findFirstSync(
   discoveryFilter: DiscoveryFilter = () => true,
 ): BlinkstickSync | null {
   const actualFilter = createDiscoverFilterFn(discoveryFilter);
-  return findBlinkSticks(actualFilter)[0] ?? null;
+  const device = findRawDevicesSync().find(actualFilter);
+  return device ? createBlinkstickSync(device) : null;
 }
 
 /**
@@ -40,7 +42,8 @@ export async function findFirstAsync(discoveryFilter: DiscoveryFilter = () => tr
 /**
  * @summary Finds a blinkstick by its ID.
  * @param id The ID of the blinkstick to find, created via `blinkstick.id`.
- * @returns The found blinkstick or null if not found.
+ * @returns The found blinkstick or null if not found. Non-matching devices are closed;
+ * if reading an ID fails, that device is closed and the error propagates.
  * @category Discovery
  */
 export async function findByIdAsync(id: string) {
@@ -48,7 +51,12 @@ export async function findByIdAsync(id: string) {
 
   for (const device of devices) {
     const blinkstick = await createBlinkstickAsync(device);
-    const deviceId = await blinkstick.id.getId();
+    let deviceId: string | null;
+    try {
+      deviceId = await blinkstick.id.getId();
+    } catch (err) {
+      return closeAndRethrow(err, [blinkstick]);
+    }
     if (deviceId === id) {
       return blinkstick;
     } else {

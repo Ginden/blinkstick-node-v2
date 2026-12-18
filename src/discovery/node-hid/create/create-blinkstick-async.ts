@@ -1,6 +1,7 @@
 import { HIDAsync, type Device } from 'node-hid';
 import { blinkstickFinalizationRegistry } from '../../../core/blinkstick-finalization-registry';
 import { BlinkstickAsync } from '../../../core/versions/blinkstick.async';
+import { closeAndRethrow } from '../../acquire';
 
 export type MinimalDevice = Pick<
   Device,
@@ -21,7 +22,13 @@ export async function createBlinkstickAsync(device: MinimalDevice): Promise<Blin
   const hidDevice = device.path
     ? await HIDAsync.open(device.path)
     : await HIDAsync.open(device.vendorId, device.productId);
-  const blinkstick = new BlinkstickAsync(hidDevice, await hidDevice.getDeviceInfo());
+  let deviceInfo: Device;
+  try {
+    deviceInfo = await hidDevice.getDeviceInfo();
+  } catch (err) {
+    return closeAndRethrow(err, [hidDevice]);
+  }
+  const blinkstick = new BlinkstickAsync(hidDevice, deviceInfo);
   const hidTransport = blinkstick.getTransport();
 
   blinkstickFinalizationRegistry.register(blinkstick, hidTransport, blinkstick);
