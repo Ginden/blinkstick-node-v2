@@ -5,10 +5,20 @@ import { SimpleFrame } from '../frame/simple-frame';
 import { Frame } from '../frame/frame';
 import { WaitFrame } from '../frame/wait-frame';
 
+function shortenFrame(frame: Frame, duration: number): Frame {
+  if (frame instanceof SimpleFrame) {
+    return new SimpleFrame(frame.rgb, duration);
+  }
+  if (frame instanceof ComplexFrame) {
+    return new ComplexFrame(frame.colors, duration);
+  }
+  return new WaitFrame(duration);
+}
+
 /**
  * @summary Sets maximum duration for an animation.
  * The last frame can be shortened to fit the maximum duration.
- * Frames beyond the maximum duration are dropped
+ * Frames beyond the maximum duration are dropped, and the source is not read past the frame that reaches the limit.
  * @category Animation
  */
 export function limitDuration(
@@ -20,23 +30,15 @@ export function limitDuration(
     [Symbol.asyncIterator]: async function* (): AsyncGenerator<Frame> {
       let timeTook = 0;
       for await (const frame of animation) {
-        if (timeTook >= maximumDuration) {
+        const remaining = maximumDuration - timeTook;
+        if (frame.duration >= remaining) {
+          // This frame exhausts the budget: emit it (shortened if needed) and stop without
+          // pulling another frame. Returning from `for await` lets the source clean up.
+          yield frame.duration === remaining ? frame : shortenFrame(frame, remaining);
           return;
         }
-        const { duration } = frame;
-        if (timeTook + duration > maximumDuration) {
-          // If the frame is longer than the remaining time, we need to truncate it.
-          if (frame instanceof SimpleFrame) {
-            yield new SimpleFrame(frame.rgb, maximumDuration - timeTook);
-          } else if (frame instanceof ComplexFrame) {
-            yield new ComplexFrame(frame.colors, maximumDuration - timeTook);
-          } else {
-            yield new WaitFrame(maximumDuration - timeTook);
-          }
-        } else {
-          yield frame;
-        }
-        timeTook += duration;
+        yield frame;
+        timeTook += frame.duration;
       }
     },
   };
