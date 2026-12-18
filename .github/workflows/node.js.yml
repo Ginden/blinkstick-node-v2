@@ -28,6 +28,7 @@ jobs:
         cache: 'npm'
     - run: npm ci
     - run: npm run lint
+    - run: npm run typecheck:examples
     - run: npm test
 
   # Installs the packed tarball into a fresh project and loads it on the exact lowest

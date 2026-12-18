@@ -22,15 +22,22 @@ npm i @ginden/blinkstick-v2
 
 ### Quick example
 
+<!-- example: examples/readme/quick-start.ts -->
+
 ```ts
 import { findFirstAsync } from '@ginden/blinkstick-v2';
 
-// Find the first connected device (throws if none are found)
+// Find the first connected device (resolves to `null` if none is connected)
 const blinkstick = await findFirstAsync();
+if (!blinkstick) {
+  throw new Error('No BlinkStick found');
+}
 
 // Make the LED pulse between black ↔ purple for ~1 s.
 // The promise resolves with `undefined` once the pulse is finished.
 await blinkstick.pulse('purple');
+
+await blinkstick.close();
 ```
 
 👉 **Need more?** Browse the full, searchable API reference at <https://ginden.github.io/blinkstick-node-v2>.
@@ -164,14 +171,18 @@ Library by default assumes that you have maximal number of LEDs available.
 
 If not, you can set the number of LEDs using `ledCount` property on `BlinkStick` instance:
 
+<!-- example: examples/readme/led-count.ts -->
+
 ```ts
 blinkstick.ledCount = 42;
 ```
 
-or write it permanently to the device using `setLedCount` method:
+or write it permanently to the device using `setLedCountAtDevice` method:
+
+<!-- example: examples/readme/led-count.ts -->
 
 ```ts
-await blinkstick.setLedCount(42);
+await blinkstick.setLedCountAtDevice(42);
 ```
 
 ## Requirements
@@ -273,27 +284,44 @@ See [advanced.md](./advanced.md).
 
 Let's start with an example:
 
-```ts
-import { findFirst, Animation } from '@ginden/blinkstick-v2';
-// `animationApi` is **your own** module with helper functions;
-// it is shown here only to illustrate that animations are just plain objects.
-import { animationApi } from './animation-api';
+<!-- example: examples/readme/animation.ts -->
 
-const blinkstick = findFirst();
+```ts
+import { findFirstAsync, Animation } from '@ginden/blinkstick-v2';
+import { complexAnimation } from './animation-builder';
+
+const blinkstick = await findFirstAsync();
+if (!blinkstick) {
+  throw new Error('No BlinkStick found');
+}
 
 const animation = Animation.repeat(
   Animation.morphMany(['blue', 'purple', 'red', 'yellow', 'green', 'cyan'], 5000),
   12,
 );
 
-// Fire-and-forget – the call resolves immediately, the animation continues in the background
-blinkstick.animation.runAndForget(animation);
+// `animation` is `null` for devices with unknown LED count or in inverse mode
+const runner = blinkstick.animation;
+if (!runner) {
+  throw new Error('Animations are not available for this device');
+}
 
-// Or, let's consider using AnimationBuilder
+// Runners take an array of animations and play them one after another.
+// Fire-and-forget – the call returns immediately, the animation continues in the background
+runner.runAndForget([animation]);
 
+// Or wait until the animations finish (replacing the one started above)
+await runner.runNew([animation, complexAnimation]);
+```
+
+The imported `complexAnimation` is built with `AnimationBuilder`:
+
+<!-- example: examples/readme/animation-builder.ts -->
+
+```ts
 import { AnimationBuilder } from '@ginden/blinkstick-v2';
 
-const complexAnimation = AnimationBuilder.startWithBlack(50)
+export const complexAnimation = AnimationBuilder.startWithBlack(50)
   // Add black-red-black pulse over 1 second
   .addPulse('red', 1000)
   // Appends new animation to the end of the current one
@@ -306,14 +334,7 @@ const complexAnimation = AnimationBuilder.startWithBlack(50)
       // Pulses to yellow over 500ms
       .addPulse([255, 255, 0], 500)
       // Morphs to red over 500ms
-      .morph(
-        {
-          r: 255,
-          g: 0,
-          b: 0,
-        },
-        500,
-      )
+      .morphToColor({ r: 255, g: 0, b: 0 }, 500)
       // Waits with result of previous steps for 1 second
       .wait(1000)
       .build(),

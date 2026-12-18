@@ -11,12 +11,13 @@
     "prepack": "npm run build",
     "test": "vitest run",
     "test:packed": "node scripts/smoke-packed-consumer.mjs",
+    "typecheck:examples": "tsc -p tsconfig.examples.json",
     "test:manual": "ts-node test/manual/manual-test.ts",
     "fix": "npm run prettier && npm run lint:fix",
     "lint": "eslint src",
     "lint:fix": "npm run lint -- --fix",
-    "prettier:check": "prettier --check src test *.md cookbook/**/*.mts",
-    "prettier": "prettier --write src test *.md cookbook/**/*.mts",
+    "prettier:check": "prettier --check src test examples *.md cookbook/**/*.mts",
+    "prettier": "prettier --write src test examples *.md cookbook/**/*.mts",
     "repl": "npm run prepack && node -r ./dist/repl-load.js"
   },
   "keywords": [

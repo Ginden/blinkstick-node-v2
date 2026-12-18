@@ -128,6 +128,7 @@ export class AnimationBuilder {
    */
   public wait(ms: number) {
     this.subAnimations.push([new WaitFrame(ms)]);
+    return this;
   }
 
   /**
