@@ -68,7 +68,7 @@ export function morphComplex(
 ): AsyncIterable<Frame> {
   // Default to ~30 fps to avoid sending excessive number of HID reports on
   // real BlinkStick hardware (USB latency makes >30 fps impractical).
-  const steps = (stepsRaw ?? overMs / 33) | 0; // ≈ 30 frames-per-second
+  const steps = stepsRaw === undefined ? Math.max(1, Math.floor(overMs / 33)) : stepsRaw | 0; // ≈ 30 frames-per-second
   assert(steps > 0, 'Steps must be greater than 0');
   assertFpsBelow100(overMs, steps);
   return {

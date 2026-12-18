@@ -100,7 +100,11 @@ export class AnimationBuilder {
    * and first frame of the new one.
    * @throws If any of the current sub-animations are generators.
    */
-  smoothTransitionToAnimation(animation: FrameIterable, ms: number, steps = ms / 60) {
+  smoothTransitionToAnimation(
+    animation: FrameIterable,
+    ms: number,
+    steps = Math.max(1, Math.floor(ms / 60)),
+  ) {
     this.assertNoGenerators();
     this.subAnimations = [morphComplex(combine(...this.subAnimations), animation, ms, steps)];
     return this;

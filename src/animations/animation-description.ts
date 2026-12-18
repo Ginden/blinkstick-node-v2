@@ -5,7 +5,6 @@ import { colorInputToRgbTuple } from '../utils/colors/color-input-to-rgb-tuple';
 import { morph } from './common/morph';
 import { morphMany } from './common/morph-many';
 import type { Frame } from './frame/frame';
-import { assertFpsBelow100 } from './helpers/assert-fps-below-100';
 
 /**
  * @summary Bag of static methods for creating animations.
@@ -44,6 +43,7 @@ export abstract class Animation {
 
   /**
    * @summary Shorthand for `morph(from, to, overMs, steps)`
+   * @remarks Yields only intermediate frames. Fractional steps are rounded down (minimum 1).
    */
   static morph(
     from: ColorInput,
@@ -51,7 +51,6 @@ export abstract class Animation {
     overMs: number,
     steps: number = overMs / 17,
   ): FrameIterable {
-    assertFpsBelow100(overMs, steps);
     const baseRgb = colorInputToRgbTuple(from);
     const targetRgb = colorInputToRgbTuple(to);
     return morph(baseRgb, targetRgb, overMs, steps);
@@ -59,10 +58,12 @@ export abstract class Animation {
 
   /**
    * @summary Shorthand for `morphMany(tuples, overMs, steps)`
+   * @remarks Includes both endpoints of every segment, so `steps` must be at least
+   * `2 * (tuples.length - 1)`. Defaults to ~17 ms per frame, but never fewer than that minimum.
    */
-  static morphMany(tuples: ColorInput[], overMs: number, steps = overMs / 17) {
-    assertFpsBelow100(overMs, steps);
-    return morphMany(tuples.map(colorInputToRgbTuple), overMs, steps);
+  static morphMany(tuples: ColorInput[], overMs: number, steps?: number) {
+    const resolvedSteps = steps ?? Math.max(2 * (tuples.length - 1), Math.floor(overMs / 17));
+    return morphMany(tuples.map(colorInputToRgbTuple), overMs, resolvedSteps);
   }
 }
 

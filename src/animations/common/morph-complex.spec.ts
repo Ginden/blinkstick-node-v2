@@ -234,4 +234,15 @@ describe(morphBetweenComplexFrames.name, () => {
     ]);
     expect(frames[1].duration).toEqual(50);
   });
+
+  it('short builder morphToColor with default steps still transitions in whole frames', async () => {
+    const frames = await asyncCollect(
+      AnimationBuilder.startWithBlack(20).morphToColor([0, 0, 200], 20).build(),
+    );
+    expect(frames.map(describeFrame)).toEqual([
+      [[0, 0, 0], 20],
+      [[0, 0, 100], 20],
+      [[0, 0, 200], 20],
+    ]);
+  });
 });
