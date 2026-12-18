@@ -431,21 +431,37 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
         return [0, 0, 0];
       }
     } else {
-      const colors = await this.getColors(index);
+      // A report covering zero-based `index` must hold `index + 1` pixels.
+      const colors = await this.getColors(index + 1);
       return [colors[index * 3 + 1], colors[index * 3], colors[index * 3 + 2]];
     }
   }
 
   /**
    * Get the current color frame on BlinkStick Pro
+   *
+   * The device is read with the smallest bulk report (8, 16, 32 or 64 pixels) covering `count` pixels,
+   * and the GRB payload of the whole report is returned (the two header bytes, report ID and channel,
+   * are stripped). Smaller requests within a tier therefore also return the padding pixels of the
+   * tier, as reported by the device: `getColors(5)` returns 24 bytes.
+   * If the device replies with fewer than `count` pixels, the method throws instead of returning
+   * incomplete data.
    * @example
    *  .getColors(8);
-   * @return {Array} Callback returns an array of LED data in the following format: [g0, r0, b0, g1, r1, b1...]
+   * @return LED data in the following format: [g0, r0, b0, g1, r1, b1...]
    * * */
   async getColors(count: number): Promise<Buffer> {
     const { reportId, maxLeds } = determineReportId(count * 3);
-    const report = await this.getFeatureReport(reportId, maxLeds * 3 + 2);
-    return report.subarray(2, report.length - 1);
+    const headerLength = 2;
+    const payloadLength = maxLeds * 3;
+    const report = await this.getFeatureReport(reportId, headerLength + payloadLength);
+    const payload = report.subarray(headerLength, headerLength + payloadLength);
+    if (payload.length < count * 3) {
+      throw new Error(
+        `Device returned ${payload.length} color bytes for report ${reportId}, expected at least ${count * 3}`,
+      );
+    }
+    return payload;
   }
 
   /**
