@@ -1,5 +1,5 @@
 import { MinimalDeviceInfo, UsbTransport } from './usb-transport';
-import type { Device as LibUsbDevice, Interface as LibUsbInterface } from 'usb';
+import type { LibUsbDevice, LibUsbInterface } from './lib-usb-device';
 import { promisify } from 'node:util';
 import { assert } from 'tsafe';
 import { asBuffer } from '../utils';

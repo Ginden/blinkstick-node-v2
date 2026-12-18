@@ -10,7 +10,7 @@
 - **Color parsing super-powers** – English color names, CSS strings (`#ff0000`, `rgb(255,0,0)`), tuples… even `random`.
 - **Support for async `node-hid` APIs** - you can control devices without blocking the event loop.
 - **Works with the official BlinkStick devices**
-- **Node 20+ ready** – leverages the latest language and runtime features.
+- **Node 20.19+ / 22.12+ ready** – leverages the latest language and runtime features.
 
 ---
 
@@ -22,15 +22,22 @@ npm i @ginden/blinkstick-v2
 
 ### Quick example
 
+<!-- example: examples/readme/quick-start.ts -->
+
 ```ts
 import { findFirstAsync } from '@ginden/blinkstick-v2';
 
-// Find the first connected device (throws if none are found)
+// Find the first connected device (resolves to `null` if none is connected)
 const blinkstick = await findFirstAsync();
+if (!blinkstick) {
+  throw new Error('No BlinkStick found');
+}
 
 // Make the LED pulse between black ↔ purple for ~1 s.
 // The promise resolves with `undefined` once the pulse is finished.
 await blinkstick.pulse('purple');
+
+await blinkstick.close();
 ```
 
 👉 **Need more?** Browse the full, searchable API reference at <https://ginden.github.io/blinkstick-node-v2>.
@@ -165,12 +172,16 @@ Library by default assumes that you have maximal number of LEDs available.
 If not, you can set the number of LEDs using `ledCount` property on `BlinkStick` instance (this only changes the
 library's view of the device):
 
+<!-- example: examples/readme/led-count.ts -->
+
 ```ts
 blinkstick.ledCount = 42;
 ```
 
 or write it permanently to the device using `setLedCountAtDevice` method (integer in range 1..255; local `ledCount` is
 updated only if the write succeeds), or read it from the device with `loadLedCountFromDevice()`:
+
+<!-- example: examples/readme/led-count.ts -->
 
 ```ts
 await blinkstick.setLedCountAtDevice(42);
@@ -183,7 +194,7 @@ new LED count on its next write.
 
 ## Requirements
 
-- Node.js, version 20.0 or higher
+- Node.js 20.19 or newer on the 20.x line, or 22.12 or newer. Earlier releases cannot `require()` the ES-module-only color parser (`color-rgba`) from this CommonJS package, and Node 20.0–20.2 also lack `AbortSignal.any()` used by animations.
 
 ## Install BlinkStick node module
 
@@ -192,6 +203,14 @@ Install using npm:
 ```shell
 npm install @ginden/blinkstick-v2
 ```
+
+The libusb backend (`usb` package) is an optional dependency. If you only use the default `node-hid` backend, you can skip it:
+
+```shell
+npm install @ginden/blinkstick-v2 --omit=optional
+```
+
+Type declarations are self-contained: TypeScript consumers need only `@types/node`, with or without the `usb` package installed.
 
 ## Getting started
 
@@ -272,27 +291,44 @@ See [advanced.md](./advanced.md).
 
 Let's start with an example:
 
-```ts
-import { findFirst, Animation } from '@ginden/blinkstick-v2';
-// `animationApi` is **your own** module with helper functions;
-// it is shown here only to illustrate that animations are just plain objects.
-import { animationApi } from './animation-api';
+<!-- example: examples/readme/animation.ts -->
 
-const blinkstick = findFirst();
+```ts
+import { findFirstAsync, Animation } from '@ginden/blinkstick-v2';
+import { complexAnimation } from './animation-builder';
+
+const blinkstick = await findFirstAsync();
+if (!blinkstick) {
+  throw new Error('No BlinkStick found');
+}
 
 const animation = Animation.repeat(
   Animation.morphMany(['blue', 'purple', 'red', 'yellow', 'green', 'cyan'], 5000),
   12,
 );
 
-// Fire-and-forget – the call resolves immediately, the animation continues in the background
-blinkstick.animation.runAndForget(animation);
+// `animation` is `null` for devices with unknown LED count or in inverse mode
+const runner = blinkstick.animation;
+if (!runner) {
+  throw new Error('Animations are not available for this device');
+}
 
-// Or, let's consider using AnimationBuilder
+// Runners take an array of animations and play them one after another.
+// Fire-and-forget – the call returns immediately, the animation continues in the background
+runner.runAndForget([animation]);
 
+// Or wait until the animations finish (replacing the one started above)
+await runner.runNew([animation, complexAnimation]);
+```
+
+The imported `complexAnimation` is built with `AnimationBuilder`:
+
+<!-- example: examples/readme/animation-builder.ts -->
+
+```ts
 import { AnimationBuilder } from '@ginden/blinkstick-v2';
 
-const complexAnimation = AnimationBuilder.startWithBlack(50)
+export const complexAnimation = AnimationBuilder.startWithBlack(50)
   // Add black-red-black pulse over 1 second
   .addPulse('red', 1000)
   // Appends new animation to the end of the current one
@@ -305,14 +341,7 @@ const complexAnimation = AnimationBuilder.startWithBlack(50)
       // Pulses to yellow over 500ms
       .addPulse([255, 255, 0], 500)
       // Morphs to red over 500ms
-      .morph(
-        {
-          r: 255,
-          g: 0,
-          b: 0,
-        },
-        500,
-      )
+      .morphToColor({ r: 255, g: 0, b: 0 }, 500)
       // Waits with result of previous steps for 1 second
       .wait(1000)
       .build(),
@@ -392,19 +421,59 @@ If you get an error message on Linux:
 
     Error: cannot open device with path /dev/hidraw0
 
-Please run the following command:
+your user cannot open the BlinkStick's device node. Grant access only to the account that needs it; avoid `MODE="0666"`, which lets every local account write to the device (including its persistent InfoBlock storage).
 
-    echo "KERNEL==\"hidraw*\", SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"20a0\", ATTRS{idProduct}==\"41e5\", MODE=\"0666\"" | sudo tee /etc/udev/rules.d/85-blinkstick-hid.rules
+Both rules below match the BlinkStick USB ID `20a0:41e5` and cover the two device nodes the library may open:
 
-Then either restart the computer or run the following command to reload udev rules:
+- `/dev/hidrawN` – used by the default `node-hid` backend,
+- `/dev/bus/usb/BBB/DDD` – used by the `libusb` backend (`usb` namespace).
+
+**Desktop user (active local session).** The `uaccess` tag makes systemd-logind add an ACL for the user of the active local session; everyone else gets no access (`MODE="0660"`, owned by `root`):
+
+```shell
+sudo tee /etc/udev/rules.d/70-blinkstick.rules <<'EOF'
+# node-hid: /dev/hidrawN
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="20a0", ATTRS{idProduct}=="41e5", MODE="0660", TAG+="uaccess"
+# libusb: /dev/bus/usb/BBB/DDD
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="20a0", ATTR{idProduct}=="41e5", MODE="0660", TAG+="uaccess"
+EOF
+```
+
+Rule order matters: the `uaccess` tag is only acted upon by systemd's `73-seat-late.rules`, so the file name must sort before `73-` (hence `70-`). The old `85-…` name would be too late.
+
+**Headless service (no login session).** Use a dedicated group instead and add the service account to it:
+
+```shell
+sudo groupadd --system blinkstick
+sudo usermod -aG blinkstick my-service-user   # or SupplementaryGroups=blinkstick in a systemd unit
+sudo tee /etc/udev/rules.d/70-blinkstick.rules <<'EOF'
+# node-hid: /dev/hidrawN
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="20a0", ATTRS{idProduct}=="41e5", GROUP="blinkstick", MODE="0660"
+# libusb: /dev/bus/usb/BBB/DDD
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="20a0", ATTR{idProduct}=="41e5", GROUP="blinkstick", MODE="0660"
+EOF
+```
+
+Check the rule syntax with `udevadm verify /etc/udev/rules.d/70-blinkstick.rules` (systemd 254+; you can also run it on a copy of the file before installing it — the group variant needs the group to exist). Then reload the rules and re-plug the device (or trigger the events):
 
     sudo udevadm control --reload-rules && sudo udevadm trigger
 
-If you use `libusb`, you may need slightly different rule:
+Inspect the effective permissions:
 
+```shell
+# node-hid: find the hidraw node(s) of the BlinkStick and show owner, mode and ACL
+for d in $(grep -l 'HID_ID=0003:000020A0:000041E5' /sys/class/hidraw/*/device/uevent); do
+  node=/dev/$(basename "$(dirname "$(dirname "$d")")")
+  ls -l "$node" && getfacl -p "$node"
+done
+# libusb: /dev/bus/usb/<bus>/<device> as reported by lsusb
+lsusb -d 20a0:41e5 | while read -r _ bus _ dev _; do
+  node=/dev/bus/usb/$bus/${dev%:}
+  ls -l "$node" && getfacl -p "$node"
+done
 ```
-SUBSYSTEM=="usb", ATTR{idVendor}=="20a0", ATTR{idProduct}=="41e5", MODE="0666"
-```
+
+You should see `crw-rw----` with owner `root`, plus `user:<you>:rw-` in the ACL (desktop variant) or group `blinkstick` (service variant). Other accounts have no access. You may need to log out and back in after `usermod`.
 
 ## Contributing
 

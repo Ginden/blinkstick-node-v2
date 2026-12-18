@@ -1,7 +1,7 @@
 import { BlinkStickLibUsb } from '../../core/versions/blinkstick-lib-usb';
 import { createDiscoverFilterFn, DiscoveryFilter } from '../discovery-filter';
 import { findRawDevices } from './find-raw-devices';
-import type { Device } from 'usb';
+import type { LibUsbDevice } from '../../transport/lib-usb-device';
 import { acquireAll } from '../acquire';
 import { LibUsbTransport } from '../../transport/lib-usb-transport';
 import { createBlinkstickLibUsb } from './create-blinkstick-libusb';
@@ -14,7 +14,7 @@ import { createBlinkstickLibUsb } from './create-blinkstick-libusb';
  */
 export async function findAll(filter: DiscoveryFilter = () => true): Promise<BlinkStickLibUsb[]> {
   const actualFilter = createDiscoverFilterFn(filter);
-  const candidates: Device[] = [];
+  const candidates: LibUsbDevice[] = [];
   for (const rawDevice of findRawDevices()) {
     const deviceInfo = await LibUsbTransport.calculateMinimalDeviceInfo(rawDevice);
     if (actualFilter(deviceInfo)) {

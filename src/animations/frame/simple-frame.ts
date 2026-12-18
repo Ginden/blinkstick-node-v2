@@ -1,5 +1,4 @@
 import type { RgbTuple } from '../../types';
-import type { ConditionalPick, JsonValue } from 'type-fest';
 import type { ColorInput } from '../../types';
 import { colorInputToRgbTuple } from '../../utils';
 
@@ -11,7 +10,7 @@ export class SimpleFrame {
   readonly duration: number;
   readonly rgb: RgbTuple;
 
-  static fromProperties(props: ConditionalPick<SimpleFrame, JsonValue>) {
+  static fromProperties(props: Pick<SimpleFrame, 'rgb' | 'duration'>) {
     return new SimpleFrame(props.rgb, props.duration | 0);
   }
 
