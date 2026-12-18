@@ -1,28 +1,25 @@
 import { BlinkStickLibUsb } from '../../core/versions/blinkstick-lib-usb';
 import { createDiscoverFilterFn, DiscoveryFilter } from '../discovery-filter';
-import { getLibUsb } from './get-lib-usb';
+import { findRawDevices } from './find-raw-devices';
+import type { Device } from 'usb';
 import { LibUsbTransport } from '../../transport/lib-usb-transport';
 import { createBlinkstickLibUsb } from './create-blinkstick-libusb';
 
 /**
  * @summary Finds all BlinkStick devices using libusb.
+ * @remarks Only devices with BlinkStick vendor and product IDs are considered; the filter is applied to them alone,
+ * so unrelated USB devices are never opened.
  * @category Discovery
  */
 export async function findAll(filter: DiscoveryFilter = () => true): Promise<BlinkStickLibUsb[]> {
   const actualFilter = createDiscoverFilterFn(filter);
-  const libUsb = getLibUsb();
-  const devices = libUsb.getDeviceList();
+  const candidates: Device[] = [];
+  for (const rawDevice of findRawDevices()) {
+    const deviceInfo = await LibUsbTransport.calculateMinimalDeviceInfo(rawDevice);
+    if (actualFilter(deviceInfo)) {
+      candidates.push(rawDevice);
+    }
+  }
 
-  const devicesRaw = await Promise.all(
-    devices.map(async (device) => {
-      const deviceInfo = await LibUsbTransport.calculateMinimalDeviceInfo(device);
-      if (!actualFilter(deviceInfo)) {
-        return null;
-      }
-
-      return createBlinkstickLibUsb(device);
-    }),
-  );
-
-  return devicesRaw.filter((device): device is BlinkStickLibUsb => device !== null);
+  return Promise.all(candidates.map((device) => createBlinkstickLibUsb(device)));
 }
