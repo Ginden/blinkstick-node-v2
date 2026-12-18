@@ -29,15 +29,11 @@ export abstract class Animation {
   }
 
   /**
-   * @summary Shorthand for `repeat(pulse(color, overMs, steps), repeatCount)`
+   * @summary Shorthand for `repeat(pulse(color, { overMs, steps }), repeatCount)`
+   * @param steps Brightness increments per half of the pulse, see `PulseOptions.steps`.
+   * Defaults to roughly 30 FPS.
    */
-  static pulse(
-    color: ColorInput,
-    overMs: number,
-    steps: number = overMs / 17,
-    repeatCount: number = 1,
-  ) {
-    assertFpsBelow100(overMs, steps);
+  static pulse(color: ColorInput, overMs: number, steps?: number, repeatCount: number = 1) {
     const actualColorTuple = colorInputToRgbTuple(color);
     const pulseIterator = pulse(actualColorTuple, { steps, overMs });
     if (repeatCount === 1) {
