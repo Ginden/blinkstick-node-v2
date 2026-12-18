@@ -17,11 +17,24 @@ function prepareBuffer(buffer: Buffer, red: number, green: number, blue: number)
  * @category Implementation details
  */
 export class LedGroup {
-  protected readonly buffer: Buffer;
+  protected buffer: Buffer;
 
   constructor(public readonly blinkstick: BlinkstickAny) {
     this.blinkstick = blinkstick;
     this.buffer = Buffer.alloc(blinkstick.ledCount * 3);
+  }
+
+  /**
+   * Returns the write buffer sized for the device's current LED count.
+   * A group obtained before {@link BlinkstickAny.ledCount} changed adapts on its next write
+   * instead of writing with the old capacity.
+   */
+  protected getBuffer(): Buffer {
+    const length = this.blinkstick.ledCount * 3;
+    if (this.buffer.length !== length) {
+      this.buffer = Buffer.alloc(length);
+    }
+    return this.buffer;
   }
 
   /**
@@ -30,8 +43,9 @@ export class LedGroup {
    */
   public async setColor(color: ColorInput) {
     const [r, g, b] = colorInputToRgbTuple(color);
-    prepareBuffer(this.buffer, r, g, b);
-    return await this.blinkstick.setColors(0, this.buffer);
+    const buffer = this.getBuffer();
+    prepareBuffer(buffer, r, g, b);
+    return await this.blinkstick.setColors(0, buffer);
   }
 
   /**
@@ -39,8 +53,9 @@ export class LedGroup {
    */
   public async setColorAndForget(color: ColorInput) {
     const [r, g, b] = colorInputToRgbTuple(color);
-    prepareBuffer(this.buffer, r, g, b);
-    return await this.blinkstick.setColors(0, this.buffer);
+    const buffer = this.getBuffer();
+    prepareBuffer(buffer, r, g, b);
+    return await this.blinkstick.setColors(0, buffer);
   }
 
   /**

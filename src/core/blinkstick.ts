@@ -86,9 +86,9 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
    */
   public defaultRetryCount = 5;
   /**
-   * LED count of the device, based on known device descriptions.
+   * @hidden
    */
-  public ledCount: number;
+  private _ledCount: number;
   readonly requiresSoftwareColorPatch: boolean;
   readonly device: Transport;
   /**
@@ -156,8 +156,9 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
     this.versionMinor = versionMinor;
 
     this.deviceDescription = attemptToGetDeviceDescription(this.deviceInfo);
-    this.ledCount = this.deviceDescription?.ledCount ?? 0;
-    if (this.ledCount === 0) {
+    // 0 means "unknown LED count" (e.g. unrecognised device found during discovery)
+    this._ledCount = this.deviceDescription?.ledCount ?? 0;
+    if (this._ledCount === 0) {
       process.emitWarning(`Device ${this.product} does not have a known LED count.`, {
         code: `BlinkStickUnknownLedCount-${this.serial}`,
         ...this.deviceInfo,
@@ -167,6 +168,33 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
     // This seems relevant only for a base device?
     this.requiresSoftwareColorPatch =
       this.versionMajor == 1 && this.versionMinor >= 1 && this.versionMinor <= 3;
+  }
+
+  /**
+   * LED count of the device. Initially based on known device descriptions; `0` means the count is unknown.
+   *
+   * Assigning it overrides the count locally (nothing is written to the device). The value must be a
+   * non-negative integer, otherwise assignment throws.
+   *
+   * When the count changes:
+   * - an animation currently running on {@link BlinkStick.animation} is stopped (its frames were built for the old topology),
+   * - the cached {@link AnimationRunner} and any {@link LedGroup} obtained earlier stay usable and adapt to the new count
+   *   on their next write.
+   */
+  public get ledCount(): number {
+    return this._ledCount;
+  }
+
+  public set ledCount(count: number) {
+    assert(
+      Number.isInteger(count) && count >= 0,
+      `LED count must be a non-negative integer (got ${count})`,
+    );
+    if (count === this._ledCount) {
+      return;
+    }
+    this._ledCount = count;
+    void this._animation?.stop();
   }
 
   public get inverse() {
@@ -196,15 +224,11 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
     if (this.inverse) {
       return null;
     }
-    if (this._animation) {
-      return this._animation;
-    }
-    if (this.ledCount) {
-      this._animation = new AnimationRunner(this);
-      return this._animation;
-    } else {
+    if (!this.ledCount) {
       return null;
     }
+    this._animation ??= new AnimationRunner(this);
+    return this._animation;
   }
 
   /**
@@ -361,18 +385,21 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
   /**
    * Sets the number of LEDs on "supported" devices.
    * Note that unplugging and plugging the device may be necessary for the change to take effect.
+   *
+   * `count` must be an integer in range 1..255; invalid values throw before anything is sent.
+   * The local {@link BlinkStick.ledCount} is updated only after the device accepted the report,
+   * so a failed write leaves the previous configuration intact.
    * @param count
    * @experimental
    */
   async setLedCountAtDevice(count: number): Promise<void> {
+    assert(Number.isInteger(count), `LED count must be an integer (got ${count})`);
     assert(count > 0, 'LED count must be greater than 0');
     assert(count <= 255, 'LED count must be less than or equal to 255');
     // self._usb_ctrl_transfer(0x20, 0x9, 0x81, 0, control_string)
     const report = Buffer.from(new Uint8Array([0x81, count]));
     await this.sendFeatureReport(report);
-    this.ledCount = count;
-    this._animation?.stop();
-    this._animation = undefined;
+    this.ledCount = report[1];
   }
 
   /**
@@ -392,9 +419,6 @@ export abstract class BlinkStick<Transport extends UsbTransport = UsbTransport> 
    */
   async loadLedCountFromDevice(): Promise<this> {
     this.ledCount = await this.getLedCountFromDevice();
-    this._animation?.stop();
-    this._animation = undefined;
-
     return this;
   }
 

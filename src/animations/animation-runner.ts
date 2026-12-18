@@ -27,18 +27,30 @@ let warningEverEmitted = false;
 export class AnimationRunner {
   protected abortController = new AbortController();
   protected ledGroup;
-  protected leds;
-  public ledCount;
-  protected buffer;
+  protected buffer: Buffer = Buffer.alloc(0);
   protected isRunning = false;
 
   constructor(public readonly blinkstick: BlinkstickAny) {
     this.ledGroup = blinkstick.leds();
-    this.leds = Array.from({ length: blinkstick.ledCount }, (_, index) =>
-      this.blinkstick.led(index),
-    );
-    this.buffer = Buffer.alloc(this.leds.length * 3);
-    this.ledCount = this.leds.length;
+  }
+
+  /**
+   * Number of LEDs this runner drives. Always equal to the device's current {@link BlinkstickAny.ledCount},
+   * so a runner obtained before a count change adapts to the new topology.
+   */
+  get ledCount(): number {
+    return this.blinkstick.ledCount;
+  }
+
+  /**
+   * Returns the bulk-write buffer, reallocated if the device LED count changed since the last write.
+   */
+  protected getBuffer(): Buffer {
+    const length = this.ledCount * 3;
+    if (this.buffer.length !== length) {
+      this.buffer = Buffer.alloc(length);
+    }
+    return this.buffer;
   }
 
   /**
@@ -133,10 +145,10 @@ export class AnimationRunner {
   }
 
   protected async applyComplexFrame(frame: ComplexFrame) {
-    assert(this.leds.length === frame.colors.length, 'Frame and LEDs length mismatch');
+    assert(this.ledCount === frame.colors.length, 'Frame and LEDs length mismatch');
     await this.blinkstick.setColors(
       0,
-      convertArrayOfRgbTuplesToBulkSetBuffer(frame.colors, this.buffer),
+      convertArrayOfRgbTuplesToBulkSetBuffer(frame.colors, this.getBuffer()),
     );
   }
 
