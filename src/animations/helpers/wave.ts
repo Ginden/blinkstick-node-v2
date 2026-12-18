@@ -3,6 +3,9 @@ import { ComplexFrame } from '../frame/complex-frame';
 import type { RgbTuple } from '../../types';
 import { assert } from 'tsafe';
 
+/** Output frames shorter than this are coalesced to keep the rate at or below 100 FPS. */
+const MIN_FRAME_MS = 10;
+
 /**
  * @category Animation
  */
@@ -20,6 +23,10 @@ export type WaveOptions = {
  *    animationDuration + lagMs × (ledCount - 1)
  * and avoids the subtle frame-cutting rules of
  * `convertSimpleFramesToComplexFrame`.
+ *
+ * Colour changes closer together than 10 ms are coalesced into one output frame showing the
+ * state at its start (the wave keeps advancing between frames); the last frame always shows
+ * the final state of every LED.
  * @experimental
  * @category Animation
  */
@@ -66,41 +73,28 @@ export function wave(
     return srcFrames[srcFrames.length - 1].rgb;
   }
 
+  const end = uniq[uniq.length - 1];
+  // Every LED shows its final colour from this timestamp on.
+  const finalStateTs = uniq.length >= 2 ? uniq[uniq.length - 2] : 0;
+
   return {
     *[Symbol.iterator](): Generator<ComplexFrame> {
-      const MIN_MS = 10; // do not emit frames shorter than this
-
-      let prev: ComplexFrame | null = null;
-
-      for (let i = 0; i < uniq.length - 1; i += 1) {
+      const last = uniq.length - 1;
+      let i = 0;
+      while (i < last) {
         const start = uniq[i];
-        const end = uniq[i + 1];
-        const duration = end - start;
-
+        // Coalesce changes closer than MIN_FRAME_MS into one output interval.
+        let j = i + 1;
+        while (j < last && uniq[j] - start < MIN_FRAME_MS) j += 1;
+        // A tail shorter than MIN_FRAME_MS is absorbed into this interval.
+        if (j < last && end - uniq[j] < MIN_FRAME_MS) j = last;
+        // The final interval shows the final state, so the wave never ends mid-way.
+        const sampleAt = j === last && i > 0 ? finalStateTs : start;
         const colours: RgbTuple[] = Array.from({ length: ledCount }, (_, led) =>
-          colourAt(led, start),
+          colourAt(led, sampleAt),
         );
-
-        const frame = new ComplexFrame(colours, duration);
-
-        if (!prev) {
-          prev = frame;
-          continue;
-        }
-
-        if (frame.duration < MIN_MS) {
-          // Merge very short slice into previous frame to avoid excessive FPS.
-          prev.duration += frame.duration;
-          continue;
-        }
-
-        // Emit previous frame now that we know the current one is long enough.
-        yield prev;
-        prev = frame;
-      }
-
-      if (prev) {
-        yield prev;
+        yield new ComplexFrame(colours, uniq[j] - start);
+        i = j;
       }
     },
   };
