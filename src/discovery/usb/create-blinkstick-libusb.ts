@@ -5,14 +5,14 @@ import type { Device } from 'usb';
 
 /**
  * @summary Creates a BlinkStickLibUsb instance from a USB device.
+ * @remarks Opens the device. If setup fails, the handle and anything acquired on it are released before the error propagates.
  * @category Discovery
  */
 export async function createBlinkstickLibUsb(device: Device): Promise<BlinkStickLibUsb> {
-  device.open();
-  const blinkstick = new BlinkStickLibUsb(await LibUsbTransport.buildFromDevice(device));
-  const hidTransport = blinkstick.getTransport();
+  const transport = await LibUsbTransport.open(device);
+  const blinkstick = new BlinkStickLibUsb(transport);
 
-  blinkstickFinalizationRegistry.register(blinkstick, hidTransport, blinkstick);
+  blinkstickFinalizationRegistry.register(blinkstick, transport, blinkstick);
 
   return blinkstick;
 }
