@@ -10,7 +10,7 @@
 - **Color parsing super-powers** – English color names, CSS strings (`#ff0000`, `rgb(255,0,0)`), tuples… even `random`.
 - **Support for async `node-hid` APIs** - you can control devices without blocking the event loop.
 - **Works with the official BlinkStick devices**
-- **Node 20+ ready** – leverages the latest language and runtime features.
+- **Node 20.19+ / 22.12+ ready** – leverages the latest language and runtime features.
 
 ---
 
@@ -176,7 +176,7 @@ await blinkstick.setLedCount(42);
 
 ## Requirements
 
-- Node.js, version 20.0 or higher
+- Node.js 20.19 or newer on the 20.x line, or 22.12 or newer. Earlier releases cannot `require()` the ES-module-only color parser (`color-rgba`) from this CommonJS package, and Node 20.0–20.2 also lack `AbortSignal.any()` used by animations.
 
 ## Install BlinkStick node module
 

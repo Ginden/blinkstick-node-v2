@@ -10,6 +10,7 @@
     "build": "tsc",
     "prepack": "npm run build",
     "test": "vitest run",
+    "test:packed": "node scripts/smoke-packed-consumer.mjs",
     "test:manual": "ts-node test/manual/manual-test.ts",
     "fix": "npm run prettier && npm run lint:fix",
     "lint": "eslint src",
@@ -43,7 +44,7 @@
   ],
   "version": "3.4.2",
   "engines": {
-    "node": ">=20.0.0"
+    "node": "^20.19.0 || >=22.12.0"
   },
   "license": "MIT",
   "main": "./dist/index.js",
