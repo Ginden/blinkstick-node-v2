@@ -113,4 +113,40 @@ describe(wave.name, () => {
       expect(frames.at(-1)!.colors).toEqual([B, B, B, B]);
     });
   });
+
+  describe('irregular source durations', () => {
+    const A = [200, 0, 0] as const;
+    const Bc = [0, 200, 0] as const;
+    const C = [0, 0, 200] as const;
+    const F = [9, 9, 9] as const;
+    const src = [
+      new SimpleFrame([...A], 25),
+      new SimpleFrame([...Bc], 12),
+      new SimpleFrame([...C], 30),
+    ];
+    const options = { ledCount: 3, lagMs: 15, fillWith: [...F] } satisfies WaveOptions;
+    const expected = [
+      [[A, F, F], 15],
+      [[A, A, F], 10],
+      [[Bc, A, F], 12],
+      [[C, A, A], 15],
+      [[C, C, A], 15],
+      [[C, C, C], 15],
+      [[C, C, C], 15],
+    ];
+
+    it('emits exact per-LED colours and durations with fill and staggered starts', () => {
+      const frames = [...wave(src, options)];
+      expect(frames.map((f) => [f.colors, f.duration])).toEqual(expected);
+      expect(frames.reduce((acc, f) => acc + f.duration, 0)).toBe(67 + 15 * 2);
+    });
+
+    it('produces identical frames on a second traversal of the same iterable', () => {
+      const iterable = wave(src, options);
+      const first = [...iterable].map((f) => [f.colors, f.duration]);
+      const second = [...iterable].map((f) => [f.colors, f.duration]);
+      expect(first).toEqual(expected);
+      expect(second).toEqual(expected);
+    });
+  });
 });

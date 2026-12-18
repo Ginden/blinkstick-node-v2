@@ -61,18 +61,6 @@ export function wave(
   const uniq: number[] = [];
   for (const t of changeTs) if (uniq[uniq.length - 1] !== t) uniq.push(t);
 
-  // Helper: colour of given LED at (inclusive) time `t`.
-  function colourAt(led: number, t: number): RgbTuple {
-    const start = led * lagMs;
-    if (t < start) return [...fillWith] as RgbTuple;
-    let rel = t - start;
-    for (const f of srcFrames) {
-      if (rel < f.duration) return f.rgb;
-      rel -= f.duration;
-    }
-    return srcFrames[srcFrames.length - 1].rgb;
-  }
-
   const end = uniq[uniq.length - 1];
   // Every LED shows its final colour from this timestamp on.
   const finalStateTs = uniq.length >= 2 ? uniq[uniq.length - 2] : 0;
@@ -80,6 +68,22 @@ export function wave(
   return {
     *[Symbol.iterator](): Generator<ComplexFrame> {
       const last = uniq.length - 1;
+      const lastSrc = srcFrames.length - 1;
+      // Per-LED index of the source frame shown at the last sampled time. Sample times only
+      // increase, so each cursor moves forward and the whole traversal is linear in the source.
+      const cursors = new Array<number>(ledCount).fill(0);
+
+      // Colour of given LED at (inclusive) time `t`.
+      const colourAt = (led: number, t: number): RgbTuple => {
+        const rel = t - led * lagMs;
+        if (rel < 0) return [...fillWith] as RgbTuple;
+        let k = cursors[led];
+        // frame k covers [cumulativeEnds[k], cumulativeEnds[k + 1]); zero-length frames are skipped
+        while (k < lastSrc && cumulativeEnds[k + 1] <= rel) k += 1;
+        cursors[led] = k;
+        return srcFrames[k].rgb;
+      };
+
       let i = 0;
       while (i < last) {
         const start = uniq[i];
